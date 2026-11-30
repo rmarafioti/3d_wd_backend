@@ -1,5 +1,5 @@
-// Scheduled publish: every draft post or gallery whose go-live date has passed becomes published,
-// with its audit event, then its client website is revalidated. Safe to re-run.
+// Scheduled publish: every draft post, gallery or staff profile whose go-live date has passed is
+// published with its audit event, then its client website is revalidated. Safe to re-run.
 const prisma = require('../prisma');
 const { AUDIT_ACTIONS, recordAuditEvent } = require('../lib/audit');
 const { toStatusData } = require('../lib/status');
@@ -11,6 +11,7 @@ const NO_REQUEST = { ip: null };
 const KINDS = [
   { model: 'post', action: AUDIT_ACTIONS.POST_PUBLISHED, idKey: 'postId' },
   { model: 'gallery', action: AUDIT_ACTIONS.GALLERY_PUBLISHED, idKey: 'galleryId' },
+  { model: 'staffProfile', action: AUDIT_ACTIONS.STAFF_PROFILE_PUBLISHED, idKey: 'staffProfileId' },
 ];
 
 // Publishes one item, unless the site owner published, deleted or rescheduled it after it was
@@ -53,7 +54,7 @@ async function publishScheduled(now = new Date()) {
 
   // Awaited so the process doesn't exit before the calls are sent; revalidate never rejects.
   await Promise.all(published);
-  return { posts: counts.post, galleries: counts.gallery };
+  return { posts: counts.post, galleries: counts.gallery, staffProfiles: counts.staffProfile };
 }
 
 module.exports = publishScheduled;

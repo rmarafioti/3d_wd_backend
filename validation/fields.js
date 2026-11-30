@@ -7,6 +7,12 @@ const { ServerError } = require('../errors');
 const DEFAULT_PAGE_SIZE = 50;
 const PUBLISH_AT_DRAFT_ONLY = 'Only a draft can have a go-live date.';
 const PUBLISH_AT_IN_FUTURE = 'Pick a go-live date after today.';
+const THUMBNAIL_CROP_MESSAGE = 'Thumbnail crop must be a square inside the image.';
+const MOBILE_CROP_MESSAGE =
+  'Mobile crop must be inside the image and at least as tall as it is wide.';
+const THUMBNAILS_MESSAGE = 'Add a thumbnail crop to every image, or remove them all.';
+const MOBILES_MESSAGE = 'Add a mobile crop to every image, or remove them all.';
+const SHAPES_MESSAGE = 'Every mobile crop must be the same shape.';
 // Link URLs follow the same https rule as image URLs.
 const LINK_URL = httpsUrl('Link URL');
 
@@ -115,18 +121,26 @@ const itemId = z.preprocess(blankToUndefined, z.string().optional());
 // The website a post or gallery is created for, or an upload is signed for.
 const websiteId = z.preprocess(blankToUndefined, z.string({ error: 'Website is required.' }));
 
-// An email address: an account's, or a contact form sender's. Lowercased before validation, so it
-// is compared and stored lowercase.
+// An email address is trimmed and lowercased before validation, so it is compared and stored
+// lowercase. Blank is undefined.
+function toLowerEmail(value) {
+  const trimmed = blankToUndefined(value);
+  return typeof trimmed === 'string' ? trimmed.toLowerCase() : trimmed;
+}
+
+// An email address: an account's, or a contact form sender's.
 const email = z.preprocess(
-  (value) => {
-    const trimmed = blankToUndefined(value);
-    return typeof trimmed === 'string' ? trimmed.toLowerCase() : trimmed;
-  },
+  toLowerEmail,
   z.email({
     error: (issue) =>
       issue.input === undefined ? 'Email is required.' : 'Enter a valid email address.',
   }),
 );
+
+// An email address that may be left blank (a staff profile's): blank is null.
+const optionalEmail = z
+  .preprocess(toLowerEmail, z.email({ error: 'Enter a valid email address.' }).optional())
+  .transform((value) => value ?? null);
 
 // An uploaded image's fields, the same in a post body and a gallery.
 const imageShape = {
@@ -134,6 +148,62 @@ const imageShape = {
   width: dimension('Width'),
   height: dimension('Height'),
   altText: requiredText('Alt text', 200),
+};
+
+// A crop's numbers are whole pixels: x and y from 0, width and height from 1. Whether it fits the
+// image is checked on the image, which knows its own size. Absent or null is no crop.
+function cropField(message) {
+  const offset = z.number({ error: message }).int(message).min(0, message);
+  const size = z.number({ error: message }).int(message).min(1, message);
+  return z
+    .object({ x: offset, y: offset, width: size, height: size }, { error: message })
+    .nullish()
+    .transform((crop) => crop ?? null);
+}
+
+function fitsImage(crop, image) {
+  return crop.x + crop.width <= image.width && crop.y + crop.height <= image.height;
+}
+
+// Adds the crop's message on the crop itself (images.N.thumbnailCrop) when it doesn't fit the
+// image, or doesn't have the shape it needs.
+function refineCrops(image, ctx) {
+  const { thumbnailCrop, mobileCrop } = image;
+  const isSquare = thumbnailCrop && thumbnailCrop.width === thumbnailCrop.height;
+  if (thumbnailCrop && !(isSquare && fitsImage(thumbnailCrop, image))) {
+    ctx.addIssue({ code: 'custom', path: ['thumbnailCrop'], message: THUMBNAIL_CROP_MESSAGE });
+  }
+  const isPortrait = mobileCrop && mobileCrop.height >= mobileCrop.width;
+  if (mobileCrop && !(isPortrait && fitsImage(mobileCrop, image))) {
+    ctx.addIssue({ code: 'custom', path: ['mobileCrop'], message: MOBILE_CROP_MESSAGE });
+  }
+}
+
+// Two crops have the same shape when their width / height are within 1%, which allows for
+// whole-pixel rounding (a 4:5 crop scaled to 750 × 938). The frontend's sameShape is the same rule.
+function sameShape(a, b) {
+  const ratio = b.width / b.height;
+  return Math.abs(a.width / a.height - ratio) <= ratio * 0.01;
+}
+
+// The crop rules across a list of images (a gallery's or a portfolio's), on the list itself. The
+// first mobile crop in list order sets the shape the others must match.
+function refineCropConsistency(images, ctx) {
+  const addIssue = (message) => ctx.addIssue({ code: 'custom', path: [], message });
+  const thumbnails = images.filter((image) => image.thumbnailCrop);
+  if (thumbnails.length > 0 && thumbnails.length < images.length) addIssue(THUMBNAILS_MESSAGE);
+
+  const mobiles = images.map((image) => image.mobileCrop).filter(Boolean);
+  if (mobiles.length > 0 && mobiles.length < images.length) addIssue(MOBILES_MESSAGE);
+  if (mobiles.some((crop) => !sameShape(crop, mobiles[0]))) addIssue(SHAPES_MESSAGE);
+}
+
+// An image in a gallery or a staff profile's portfolio.
+const galleryImageShape = {
+  ...imageShape,
+  caption: optionalText('Caption', 300),
+  thumbnailCrop: cropField(THUMBNAIL_CROP_MESSAGE),
+  mobileCrop: cropField(MOBILE_CROP_MESSAGE),
 };
 
 // A post's or gallery's status.
@@ -215,7 +285,15 @@ module.exports = {
   itemId,
   websiteId,
   email,
+  optionalEmail,
+  httpsUrl,
   imageShape,
+  galleryImageShape,
+  cropField,
+  fitsImage,
+  sameShape,
+  refineCrops,
+  refineCropConsistency,
   pageShape,
   pageSchema,
   status,

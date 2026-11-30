@@ -3,10 +3,25 @@
 const { z } = require('zod');
 const { websiteId } = require('./fields');
 
-const addAbilitySchema = z.object({
-  websiteId,
-  kind: z.enum(['posts', 'galleries'], { error: 'Choose posts or galleries.' }),
-});
+const FRAME_MESSAGE = 'Choose a frame: square or portrait.';
+
+// Staff Profiles also takes the frame its main photos are cropped to; any other kind ignores it.
+const addAbilitySchema = z
+  .object({
+    websiteId,
+    kind: z.enum(['posts', 'galleries', 'staffProfiles'], {
+      error: 'Choose posts, galleries or staff profiles.',
+    }),
+    frame: z.enum(['square', 'portrait'], { error: FRAME_MESSAGE }).optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (input.kind === 'staffProfiles' && !input.frame) {
+      ctx.addIssue({ code: 'custom', path: ['frame'], message: FRAME_MESSAGE });
+    }
+  })
+  .transform((input) =>
+    input.kind === 'staffProfiles' ? input : { websiteId: input.websiteId, kind: input.kind },
+  );
 
 const turnedOnSchema = z.object({
   turnedOn: z.boolean({ error: 'Turned on must be true or false.' }),

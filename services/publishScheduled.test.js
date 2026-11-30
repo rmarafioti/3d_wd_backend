@@ -13,6 +13,7 @@ const {
   createWebsite,
   createPost,
   createGallery,
+  createStaffProfile,
   createAbility,
   auditEvents,
   mockFetch,
@@ -44,7 +45,7 @@ describe('publishScheduled', () => {
     const now = new Date();
     const counts = await publishScheduled(now);
 
-    assert.deepEqual(counts, { posts: 1, galleries: 1 });
+    assert.deepEqual(counts, { posts: 1, galleries: 1, staffProfiles: 0 });
     const storedPost = await prisma.post.findUniqueOrThrow({ where: { id: post.id } });
     const storedGallery = await prisma.gallery.findUniqueOrThrow({ where: { id: gallery.id } });
     for (const stored of [storedPost, storedGallery]) {
@@ -82,7 +83,7 @@ describe('publishScheduled', () => {
 
     const counts = await publishScheduled();
 
-    assert.deepEqual(counts, { posts: 0, galleries: 0 });
+    assert.deepEqual(counts, { posts: 0, galleries: 0, staffProfiles: 0 });
     for (const post of untouched) {
       const stored = await prisma.post.findUniqueOrThrow({ where: { id: post.id } });
       assert.equal(stored.status, post.status);
@@ -100,7 +101,7 @@ describe('publishScheduled', () => {
     await publishScheduled();
     const counts = await publishScheduled();
 
-    assert.deepEqual(counts, { posts: 0, galleries: 0 });
+    assert.deepEqual(counts, { posts: 0, galleries: 0, staffProfiles: 0 });
     assert.equal((await auditEvents()).length, 1);
   });
 
@@ -113,7 +114,7 @@ describe('publishScheduled', () => {
 
     const counts = await publishScheduled();
 
-    assert.deepEqual(counts, { posts: 2, galleries: 0 });
+    assert.deepEqual(counts, { posts: 2, galleries: 0, staffProfiles: 0 });
     assert.equal(await prisma.post.count({ where: { status: 'published' } }), 2);
   });
 
@@ -131,5 +132,35 @@ describe('publishScheduled', () => {
       .get(`/api/public/galleries/${gallery.slug}`)
       .set('Authorization', `Bearer ${apiKey}`);
     assert.equal(res.status, 404);
+  });
+});
+
+describe('publishScheduled staff profiles', () => {
+  it('publishes a due draft profile, audits it as scheduled and revalidates it', async () => {
+    const fetchMock = mockFetch(mock);
+    const { website } = await createWebsite();
+    const profile = await createStaffProfile(website, { status: 'draft', publishAt: past() });
+    await createStaffProfile(website, { status: 'draft', publishAt: future() });
+
+    const counts = await publishScheduled();
+
+    assert.deepEqual(counts, { posts: 0, galleries: 0, staffProfiles: 1 });
+    const stored = await prisma.staffProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    assert.equal(stored.status, 'published');
+    assert.equal(stored.publishAt, null);
+    assert.ok(stored.publishedAt);
+    assert.deepEqual(await auditEvents(), [
+      {
+        action: 'staff_profile.published',
+        actorId: null,
+        actorEmail: null,
+        targetType: 'staffProfile',
+        targetId: profile.id,
+        metadata: { websiteId: website.id, scheduled: true },
+      },
+    ]);
+    assert.deepEqual(revalidationBodies(fetchMock), [
+      { websiteId: website.id, staffProfileId: profile.id },
+    ]);
   });
 });

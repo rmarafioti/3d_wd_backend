@@ -14,6 +14,7 @@ const {
   linkWebsite,
   createPost,
   createGallery,
+  createStaffProfile,
   createAbility,
   createOwnerWithWebsite,
   sessionCookie,
@@ -146,6 +147,7 @@ describe('POST /api/siteOwner/abilities', () => {
         status: 'added',
         turnedOn: true,
         placement: null,
+        frame: null,
         requestNote: null,
         requestedAt: null,
         createdAt: stored.createdAt.toISOString(),
@@ -201,7 +203,10 @@ describe('POST /api/siteOwner/abilities', () => {
     assert.deepEqual(res.body, {
       error: {
         message: VALIDATION_FAILED,
-        fields: { websiteId: 'Website is required.', kind: 'Choose posts or galleries.' },
+        fields: {
+          websiteId: 'Website is required.',
+          kind: 'Choose posts, galleries or staff profiles.',
+        },
       },
     });
   });
@@ -666,5 +671,135 @@ describe('DELETE /api/siteOwner/abilities/:id', () => {
       assert.equal(res.status, 404);
       assert.deepEqual(res.body, ABILITY_NOT_FOUND);
     }
+  });
+});
+
+describe('Staff Profiles ability', () => {
+  it('adds Staff Profiles with its frame, and returns 400 on frame without one', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const send = (body) =>
+      as(owner, 'post', '/api/siteOwner/abilities').send({
+        websiteId: website.id,
+        kind: 'staffProfiles',
+        ...body,
+      });
+
+    const missing = await send({});
+    const wrong = await send({ frame: 'round' });
+    const added = await send({ frame: 'portrait' });
+
+    for (const res of [missing, wrong]) {
+      assert.equal(res.status, 400);
+      assert.deepEqual(res.body, {
+        error: {
+          message: VALIDATION_FAILED,
+          fields: { frame: 'Choose a frame: square or portrait.' },
+        },
+      });
+    }
+    assert.equal(added.status, 201);
+    assert.equal(added.body.data.kind, 'staffProfiles');
+    assert.equal(added.body.data.frame, 'portrait');
+  });
+
+  it('is refused by the database without a frame, as a row made by hand would be', async () => {
+    const { website } = await createOwnerWithWebsite();
+
+    await assert.rejects(createAbility(website, 'staffProfiles'));
+
+    assert.equal(await prisma.websiteAbility.count(), 0);
+  });
+
+  it('ignores a frame sent with another kind', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+
+    const res = await as(owner, 'post', '/api/siteOwner/abilities').send({
+      websiteId: website.id,
+      kind: 'galleries',
+      frame: 'square',
+    });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.body.data.frame, null);
+  });
+
+  it('keeps its frame and placement when added back, and restores the profiles its removal deleted', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const removedAt = new Date(Date.now() - 29 * DAY_MS);
+    const ability = await createAbility(website, 'staffProfiles', {
+      frame: 'square',
+      status: 'live',
+      placement: 'live',
+      removedAt,
+    });
+    const removedWithIt = await createStaffProfile(website, { deletedAt: removedAt });
+    await createStaffProfile(website, { deletedAt: new Date(removedAt.getTime() - 1000) });
+
+    const res = await as(owner, 'post', '/api/siteOwner/abilities').send({
+      websiteId: website.id,
+      kind: 'staffProfiles',
+      frame: 'portrait',
+    });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.body.data.id, ability.id);
+    assert.equal(res.body.data.frame, 'square');
+    assert.equal(res.body.data.placement, 'live');
+    const profiles = await prisma.staffProfile.findMany({ where: { deletedAt: null } });
+    assert.deepEqual(
+      profiles.map((profile) => profile.id),
+      [removedWithIt.id],
+    );
+    assert.deepEqual((await auditEvents())[0], {
+      action: 'staff_profile.restored',
+      actorId: owner.id,
+      actorEmail: owner.email,
+      targetType: 'staffProfile',
+      targetId: removedWithIt.id,
+      metadata: { websiteId: website.id },
+    });
+    assert.deepEqual(await revalidationBody(), { websiteId: website.id, ability: 'staffProfiles' });
+  });
+
+  it("removes Staff Profiles, deleting the website's profiles with the same time", async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const ability = await createAbility(website, 'staffProfiles', { frame: 'square' });
+    const profile = await createStaffProfile(website, {
+      status: 'draft',
+      publishAt: new Date(Date.now() + DAY_MS),
+    });
+
+    const res = await as(owner, 'delete', `/api/siteOwner/abilities/${ability.id}`);
+
+    assert.equal(res.status, 204);
+    const removed = await prisma.websiteAbility.findUniqueOrThrow({ where: { id: ability.id } });
+    const deleted = await prisma.staffProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    assert.equal(deleted.deletedAt.getTime(), removed.removedAt.getTime());
+    assert.equal(deleted.publishAt, null);
+    assert.deepEqual(
+      (await auditEvents()).map((event) => event.action),
+      ['staff_profile.deleted', 'ability.removed'],
+    );
+    assert.deepEqual(await revalidationBody(), { websiteId: website.id, ability: 'staffProfiles' });
+  });
+
+  it('takes its request form on the ability, as posts do, and emails the admin naming Staff Profiles', async (t) => {
+    process.env.RESEND_API_KEY = 're_test_key';
+    t.after(() => delete process.env.RESEND_API_KEY);
+    await createAdmin({ email: 'rich@example.com' });
+    const { owner, website } = await createOwnerWithWebsite();
+    const ability = await createAbility(website, 'staffProfiles', { frame: 'square' });
+    const path = `/api/siteOwner/abilities/${ability.id}/request`;
+
+    const sent = await as(owner, 'post', path).send({ requestNote: 'A Team page' });
+    await waitFor(() => assert.equal(fetchMock.mock.callCount(), 1));
+    const again = await as(owner, 'post', path).send({ requestNote: 'Again' });
+
+    assert.equal(sent.status, 200);
+    assert.equal(sent.body.data.placement, 'requested');
+    assert.equal(sent.body.data.requestNote, 'A Team page');
+    assert.equal(again.status, 409);
+    const [, options] = fetchMock.mock.calls[0].arguments;
+    assert.match(JSON.parse(options.body).subject, /^New request: Staff Profiles on /);
   });
 });

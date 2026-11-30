@@ -12,14 +12,17 @@ function emailFailed(websiteId, reason) {
   reportWarning(message, ['request-email', websiteId]);
 }
 
-// What the message is about and its note: the posts ability's, or one gallery's.
+// What each ability placed on the ability is called in the email.
+const ABILITY_LABELS = { posts: 'Posts', staffProfiles: 'Staff Profiles' };
+
+// What the message is about and its note: the posts or staff profiles ability's, or one gallery's.
 async function findRequest({ abilityId, galleryId }) {
   if (abilityId) {
     const ability = await prisma.websiteAbility.findUnique({
       where: { id: abilityId },
-      select: { requestNote: true },
+      select: { kind: true, requestNote: true },
     });
-    return { label: 'Posts', note: ability.requestNote };
+    return { label: ABILITY_LABELS[ability.kind], note: ability.requestNote };
   }
   const gallery = await prisma.gallery.findUnique({
     where: { id: galleryId },

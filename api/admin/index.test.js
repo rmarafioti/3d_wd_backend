@@ -18,11 +18,14 @@ const {
   paragraph,
   linkWebsite,
   createGallery,
+  createStaffProfile,
   imageSrc,
   sessionCookie,
   assertNoSecrets,
   auditEvents,
   createAuditEvent,
+  mockFetch,
+  waitFor,
 } = require('../../testing/helpers');
 
 const VALIDATION_FAILED = 'Please fix the highlighted fields.';
@@ -140,6 +143,7 @@ describe('GET /api/admin/accounts', () => {
               abilities: [],
               posts: [],
               galleries: [],
+              staffProfiles: [],
             },
             {
               id: beta.id,
@@ -149,6 +153,7 @@ describe('GET /api/admin/accounts', () => {
               abilities: [],
               posts: [],
               galleries: [],
+              staffProfiles: [],
             },
           ],
         },
@@ -942,6 +947,7 @@ describe('PATCH /api/admin/abilities/:id/status', () => {
       status: 'live',
       turnedOn: true,
       placement: null,
+      frame: null,
       requestNote: null,
       requestedAt: null,
       createdAt: ability.createdAt.toISOString(),
@@ -1303,6 +1309,7 @@ describe('GET /api/admin/accounts abilities', () => {
         status: 'added',
         turnedOn: true,
         placement: 'requested',
+        frame: null,
         requestNote: 'A blog page',
         requestedAt: '2026-11-01T00:00:00.000Z',
         createdAt: posts.createdAt.toISOString(),
@@ -1336,5 +1343,84 @@ describe('GET /api/admin/accounts posts', () => {
     ]);
     const text = JSON.stringify(res.body);
     assert.ok(!text.includes('Private header') && !text.includes('Private body words'));
+  });
+});
+
+describe('Staff Profiles for the admin', () => {
+  it('sets Staff Profiles live and placed with one switch, tells its site owners and revalidates', async (t) => {
+    const fetchMock = mockFetch(t.mock);
+    const admin = await createAdmin();
+    const owner = await createSiteOwner();
+    const { website } = await createWebsite({ websiteName: 'Stevie' });
+    await linkWebsite(owner, website);
+    const ability = await createAbility(website, 'staffProfiles', {
+      frame: 'portrait',
+      placement: 'requested',
+      requestNote: 'A Team page',
+      requestedAt: new Date(),
+    });
+
+    const res = await as(admin, 'patch', `/api/admin/abilities/${ability.id}/status`).send({
+      status: 'live',
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.status, 'live');
+    assert.equal(res.body.data.placement, 'live');
+    assert.equal(res.body.data.frame, 'portrait');
+    const [update] = await prisma.notification.findMany({ select: { title: true, body: true } });
+    assert.deepEqual(update, {
+      title: 'Your Staff Profiles are now live!',
+      body: 'Your staff profiles now show on Stevie. Add, edit and order your team from your dashboard.',
+    });
+    await waitFor(() => assert.equal(fetchMock.mock.callCount(), 1));
+    const [, options] = fetchMock.mock.calls[0].arguments;
+    assert.deepEqual(JSON.parse(options.body), { websiteId: website.id, ability: 'staffProfiles' });
+  });
+
+  it("returns 409 for Staff Profiles whose request form isn't sent, and for ones already live", async () => {
+    const admin = await createAdmin();
+    const { website } = await createWebsite();
+    const { website: other } = await createWebsite();
+    const waiting = await createAbility(website, 'staffProfiles', { frame: 'square' });
+    const live = await createAbility(other, 'staffProfiles', {
+      frame: 'square',
+      status: 'live',
+      placement: 'live',
+    });
+    const send = (ability) =>
+      as(admin, 'patch', `/api/admin/abilities/${ability.id}/status`).send({ status: 'live' });
+
+    const notRequested = await send(waiting);
+    const already = await send(live);
+
+    assert.equal(notRequested.status, 409);
+    assert.deepEqual(notRequested.body, {
+      error: { message: "This ability hasn't been requested yet." },
+    });
+    assert.equal(already.status, 409);
+    assert.deepEqual(already.body, { error: { message: 'This ability is already live.' } });
+  });
+
+  it("lists each website's staff profiles that aren't deleted, in order, by name, slug and status", async () => {
+    const admin = await createAdmin();
+    const owner = await createSiteOwner();
+    const { website } = await createWebsite();
+    await linkWebsite(owner, website);
+    const second = await createStaffProfile(website, { name: 'Second', position: 1 });
+    const first = await createStaffProfile(website, {
+      name: 'First',
+      position: 0,
+      status: 'draft',
+      bio: 'Never shown here',
+    });
+    await createStaffProfile(website, { deletedAt: new Date() });
+
+    const res = await as(admin, 'get', '/api/admin/accounts');
+
+    assert.deepEqual(res.body.data[0].websites[0].staffProfiles, [
+      { id: first.id, name: 'First', slug: first.slug, status: 'draft' },
+      { id: second.id, name: 'Second', slug: second.slug, status: 'published' },
+    ]);
   });
 });

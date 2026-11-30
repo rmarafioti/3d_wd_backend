@@ -1,11 +1,15 @@
-// The site owner's Recently Deleted: the list of their deleted posts, galleries, updates and
+// The site owner's Recently Deleted: their deleted posts, galleries, staff profiles, updates and
 // threads, moving mail into it, and restoring from it. Mounted by api/siteOwner/index.js.
 const express = require('express');
 const prisma = require('../../prisma');
 const { validate } = require('../../validation/validate');
 const { mailItemsSchema, allItemsSchema } = require('../../validation/deleted');
 const { pageSchema } = require('../../validation/fields');
-const { restorablePostWhere, restorableGalleryWhere } = require('../../lib/ownership');
+const {
+  restorablePostWhere,
+  restorableGalleryWhere,
+  restorableStaffProfileWhere,
+} = require('../../lib/ownership');
 const {
   inboxRecipientWhere,
   restorableRecipientWhere,
@@ -18,7 +22,7 @@ const {
   restorableWhere: restorableThreadWhere,
   setThreadDeleted,
 } = require('../../lib/threads');
-const { restorePost, restoreGallery } = require('../../lib/restore');
+const { restorePost, restoreGallery, restoreStaffProfile } = require('../../lib/restore');
 const { deletedSource, listDeleted, runPerItem } = require('../../lib/deleted');
 const revalidate = require('../../services/revalidate');
 
@@ -26,7 +30,8 @@ const router = express.Router();
 
 const WEBSITE_NAME_SELECT = { select: { websiteName: true } };
 
-// Each type's sources for one account. A post or gallery names its website; mail has none.
+// Each type's sources for one account. A post, gallery or staff profile names its website; mail
+// has none.
 function siteOwnerSources(accountId) {
   return [
     deletedSource({
@@ -65,6 +70,25 @@ function siteOwnerSources(accountId) {
         websiteId: gallery.websiteId,
         websiteName: gallery.website.websiteName,
         deletedAt: gallery.deletedAt,
+      }),
+    }),
+    deletedSource({
+      type: 'staffProfile',
+      model: prisma.staffProfile,
+      where: restorableStaffProfileWhere(accountId),
+      select: {
+        id: true,
+        name: true,
+        websiteId: true,
+        deletedAt: true,
+        website: WEBSITE_NAME_SELECT,
+      },
+      toItem: (profile) => ({
+        id: profile.id,
+        name: profile.name,
+        websiteId: profile.websiteId,
+        websiteName: profile.website.websiteName,
+        deletedAt: profile.deletedAt,
       }),
     }),
     // An update is restored by its notification id, as it is read, so that is its id here.
@@ -132,13 +156,14 @@ router.post('/', async (req, res) => {
 
 // POST /api/siteOwner/deleted/restore — body { items: [{ type, id }] }, any type. Restores each
 // item deleted in the last 30 days in its own transaction, so one that fails (a gallery whose name
-// is taken since) is reported in `failed` and the rest are still restored.
+// is taken since, a staff profile over the website's cap) is reported in `failed` and the rest are
+// still restored.
 router.post('/restore', async (req, res) => {
   const input = validate(allItemsSchema, req.body ?? {});
 
   const accountId = req.user.id;
-  // One revalidation per website a restored post or gallery is on: the client website refreshes
-  // its whole cms tag, whichever item the call names.
+  // One revalidation per website a restored post, gallery or staff profile is on: the client
+  // website refreshes its whole cms tag, whichever item the call names.
   const revalidations = new Map();
   const { done, failed } = await runPerItem(input.items, {
     post: async (id) => {
@@ -149,6 +174,12 @@ router.post('/restore', async (req, res) => {
       const gallery = await restoreGallery(req, id);
       if (!revalidations.has(gallery.websiteId)) {
         revalidations.set(gallery.websiteId, { galleryId: id });
+      }
+    },
+    staffProfile: async (id) => {
+      const profile = await restoreStaffProfile(req, id);
+      if (!revalidations.has(profile.websiteId)) {
+        revalidations.set(profile.websiteId, { staffProfileId: id });
       }
     },
     update: (id) =>

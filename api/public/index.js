@@ -1,5 +1,5 @@
-// Public routes, mounted at /api/public: a client website's published posts, its galleries by slug
-// and its contact form, called server-side with its API key.
+// Public routes, mounted at /api/public: a client website's published posts, its galleries by slug,
+// its staff profiles and its contact form, called server-side with its API key.
 const express = require('express');
 const prisma = require('../../prisma');
 const requireApiKey = require('../../middleware/requireApiKey');
@@ -11,7 +11,14 @@ const {
 const { toDateOnly } = require('../../lib/dates');
 const { toBody } = require('../../lib/postBody');
 const { ServerError } = require('../../errors');
-const { CROP_SELECT, toCroppedImage } = require('../../lib/galleryImages');
+const { CROP_SELECT, toPublicImage } = require('../../lib/galleryImages');
+const {
+  DEFAULT_EMAIL_TEXT,
+  PHOTO_SELECT,
+  LINKS_SELECT,
+  PORTFOLIO_SELECT,
+  toPublicPhoto,
+} = require('../../lib/staffProfiles');
 const { validate } = require('../../validation/validate');
 const { websiteContactSchema } = require('../../validation/contact');
 const { AUDIT_ACTIONS, recordAuditEvent } = require('../../lib/audit');
@@ -21,6 +28,15 @@ const router = express.Router();
 router.use(invalidApiKeyRateLimit, requireApiKey, publicApiRateLimit);
 
 const GALLERY_NOT_FOUND = 'Gallery not found.';
+const STAFF_PROFILE_NOT_FOUND = 'Staff profile not found.';
+// Staff Profiles show only once the admin has set the ability live, while it is on and not removed.
+const STAFF_PROFILES_SHOWN = {
+  website: {
+    abilities: {
+      some: { kind: 'staffProfiles', status: 'live', turnedOn: true, removedAt: null },
+    },
+  },
+};
 // Up to 3 photos of at most 1 MB, sent as base64 (a third larger), plus the text fields. app.js
 // skips its 256 KB parser for this route, so the key is checked before a large body is read.
 const parseContactBody = express.json({ limit: '5mb' });
@@ -103,17 +119,74 @@ router.get('/galleries/:slug', async (req, res) => {
   });
   if (!gallery) throw new ServerError(404, GALLERY_NOT_FOUND);
 
+  res.json({ data: { ...gallery, images: gallery.images.map(toPublicImage) } });
+});
+
+// GET /api/public/staffProfiles — the team page: the website's published staff profiles (never a
+// deleted one) in the site owner's order, each with its name, slug, photo and links; none while
+// Staff Profiles isn't live and on. A website is capped at 15, so the list is whole, not paged. The
+// portfolio is left out to keep the page light: one profile by its slug has it.
+router.get('/staffProfiles', async (req, res) => {
+  const profiles = await prisma.staffProfile.findMany({
+    where: {
+      websiteId: req.website.id,
+      status: 'published',
+      deletedAt: null,
+      ...STAFF_PROFILES_SHOWN,
+    },
+    orderBy: { position: 'asc' },
+    select: { id: true, slug: true, name: true, ...PHOTO_SELECT, links: LINKS_SELECT },
+  });
+
+  const data = profiles.map((profile) => ({
+    id: profile.id,
+    slug: profile.slug,
+    name: profile.name,
+    photo: toPublicPhoto(profile),
+    links: profile.links,
+  }));
+  res.json({ data });
+});
+
+// GET /api/public/staffProfiles/:slug — one published staff profile with everything: bio, email,
+// photo, links and its portfolio in order. Image ids are never returned here.
+router.get('/staffProfiles/:slug', async (req, res) => {
+  const profile = await prisma.staffProfile.findFirst({
+    where: {
+      websiteId: req.website.id,
+      slug: req.params.slug,
+      status: 'published',
+      deletedAt: null,
+      ...STAFF_PROFILES_SHOWN,
+    },
+    select: {
+      id: true,
+      slug: true,
+      name: true,
+      bio: true,
+      email: true,
+      emailText: true,
+      ...PHOTO_SELECT,
+      createdAt: true,
+      updatedAt: true,
+      links: LINKS_SELECT,
+      portfolio: PORTFOLIO_SELECT,
+    },
+  });
+  if (!profile) throw new ServerError(404, STAFF_PROFILE_NOT_FOUND);
+
   const data = {
-    ...gallery,
-    images: gallery.images.map((image) => ({
-      src: image.src,
-      width: image.width,
-      height: image.height,
-      altText: image.altText,
-      caption: image.caption,
-      thumbnail: toCroppedImage(image, 'thumbnail'),
-      mobile: toCroppedImage(image, 'mobile'),
-    })),
+    id: profile.id,
+    slug: profile.slug,
+    name: profile.name,
+    bio: profile.bio,
+    email: profile.email,
+    emailText: profile.email ? (profile.emailText ?? DEFAULT_EMAIL_TEXT) : null,
+    photo: toPublicPhoto(profile),
+    links: profile.links,
+    portfolio: profile.portfolio.map(toPublicImage),
+    createdAt: profile.createdAt,
+    updatedAt: profile.updatedAt,
   };
   res.json({ data });
 });

@@ -11,16 +11,24 @@ async function sweepUploads() {
   // The trailing "/" keeps 3dwd from matching 3dwd-dev/… and the reverse.
   const uploads = await listUploads(`${process.env.CLOUDINARY_FOLDER}/`);
 
-  // A deleted post or gallery keeps its images while it can still be restored (30 days).
+  // A deleted post, gallery or staff profile keeps its images while it can still be restored
+  // (30 days).
   const graceCutoff = restoreCutoff();
   const isKept = { OR: [{ deletedAt: null }, { deletedAt: { gt: graceCutoff } }] };
-  const [postImages, galleryImages] = await Promise.all([
+  const [postImages, galleryImages, portfolioImages, profilePhotos] = await Promise.all([
     prisma.image.findMany({ where: { post: isKept }, select: { src: true } }),
     prisma.galleryImage.findMany({ where: { gallery: isKept }, select: { src: true } }),
+    prisma.portfolioImage.findMany({ where: { staffProfile: isKept }, select: { src: true } }),
+    prisma.staffProfile.findMany({
+      where: { ...isKept, photoSrc: { not: null } },
+      select: { photoSrc: true },
+    }),
   ]);
-  const keptIds = new Set(
-    [...postImages, ...galleryImages].map((image) => publicIdFromSrc(image.src)),
-  );
+  const keptSrcs = [
+    ...[...postImages, ...galleryImages, ...portfolioImages].map((image) => image.src),
+    ...profilePhotos.map((profile) => profile.photoSrc),
+  ];
+  const keptIds = new Set(keptSrcs.map(publicIdFromSrc));
 
   const cutoff = Date.now() - MIN_AGE_MS;
   const unused = uploads

@@ -4,9 +4,9 @@
 
 Headless CMS project. Two repos for frontend and backend.
 
-The frontend serves a public, static landing page and sign-in for two separate authenticated dashboards. Two roles to account for, an Administrator and a Site Owner, each with their own dashboard view, auth and API routes. The Administrator uses the frontend to see a summary of site owner accounts and their websites, create new site owner accounts, link websites to them, set an ability live once its code is wired, set each gallery (and posts) live once placed, send site-wide updates, and message a site owner in a thread. The Site Owner uses the frontend to view, create, edit and delete posts and photo galleries, set them to draft or published, add Photo Galleries to a website, say where each gallery and their posts should go, turn an ability on or off, read the admin's updates in an Inbox, and message the admin in a thread.
+The frontend serves a public, static landing page and sign-in for two separate authenticated dashboards. Two roles to account for, an Administrator and a Site Owner, each with their own dashboard view, auth and API routes. The Administrator uses the frontend to see a summary of site owner accounts and their websites, create new site owner accounts, link websites to them, set an ability live once its code is wired, set each gallery (and posts and staff profiles) live once placed, send site-wide updates, and message a site owner in a thread. The Site Owner uses the frontend to view, create, edit and delete posts, photo galleries and staff profiles, set them to draft or published, order their staff profiles, add Photo Galleries or Staff Profiles to a website, say where each gallery, their posts and their staff profiles should go, turn an ability on or off, read the admin's updates in an Inbox, and message the admin in a thread.
 
-This backend stores everything in PostgreSQL, serves the dashboards through an authenticated API, serves published posts and galleries to each site owner's live website via that website's API key, and triggers on-demand revalidation on that site by calling its webhook endpoint whenever a post or gallery changes.
+This backend stores everything in PostgreSQL, serves the dashboards through an authenticated API, serves published posts, galleries and staff profiles to each site owner's live website via that website's API key, and triggers on-demand revalidation on that site by calling its webhook endpoint whenever a post, gallery or staff profile changes.
 
 - Production API: `https://api.3dwebdev.com` (Render, defined in `render.yaml`)
 - Production frontend: `https://3dwebdev.com` (Vercel)
@@ -79,7 +79,7 @@ npm run dev                # starts the API on http://localhost:4000
 npx prisma studio          # optional - browser GUI to inspect the database; handy right after seeding to confirm the admin row landed
 ```
 
-Upload cleanup (deletes Cloudinary uploads more than 24 hours old that no kept post or gallery image uses; only under `CLOUDINARY_FOLDER`):
+Upload cleanup (deletes Cloudinary uploads more than 24 hours old that no kept post, gallery or staff profile image uses; only under `CLOUDINARY_FOLDER`):
 
 ```
 npm run sweep:uploads
