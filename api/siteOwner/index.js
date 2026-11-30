@@ -11,7 +11,7 @@ const { publishAtSchema, assertPublishAtAllowed, pageSchema } = require('../../v
 const { signUploadSchema } = require('../../validation/upload');
 const { toDateOnly, fromDateOnly } = require('../../lib/dates');
 const { toBody } = require('../../lib/postBody');
-const { signUpload } = require('../../lib/cloudinary');
+const { signUpload, uploadSubfolder } = require('../../lib/cloudinary');
 const {
   ownedWebsiteWhere,
   restorablePostWhere,
@@ -20,15 +20,17 @@ const {
 } = require('../../lib/ownership');
 const { AUDIT_ACTIONS, recordContentEvent } = require('../../lib/audit');
 const { ABILITY_SELECT, toAbility } = require('../../lib/abilities');
+const { STAFF_PROFILE_SUMMARY_SELECT } = require('../../lib/staffProfiles');
 const { uploadSignRateLimit } = require('../../lib/rateLimit');
 const { toPage } = require('../../lib/paging');
 const { restorableUntil } = require('../../lib/retention');
 const { restorePost } = require('../../lib/restore');
 const { retryOnClash } = require('../../lib/retry');
-const { findFreePostSlug, assertSlugAvailable } = require('../../lib/slug');
+const { findFreeSlug, assertSlugAvailable } = require('../../lib/slug');
 const { toStatusData } = require('../../lib/status');
 const revalidate = require('../../services/revalidate');
 const galleries = require('./galleries');
+const staffProfiles = require('./staffProfiles');
 const abilities = require('./abilities');
 const notifications = require('./notifications');
 const threads = require('./threads');
@@ -37,6 +39,7 @@ const deleted = require('./deleted');
 const router = express.Router();
 router.use(requireAuth, requireRole('site_owner'));
 router.use('/galleries', galleries);
+router.use('/staffProfiles', staffProfiles);
 router.use('/abilities', abilities);
 router.use('/notifications', notifications);
 router.use('/threads', threads);
@@ -133,7 +136,8 @@ async function writeBody(tx, postId, body) {
 }
 
 // GET /api/siteOwner/websites — the site owner's active websites, each with its abilities (not
-// removed, in the order they were added) and post and gallery summaries.
+// removed, in the order they were added), post and gallery summaries, and staff profile summaries
+// in the team page's order.
 router.get('/websites', async (req, res) => {
   const websites = await prisma.website.findMany({
     where: ownedWebsiteWhere(req.user.id),
@@ -176,6 +180,11 @@ router.get('/websites', async (req, res) => {
           createdAt: true,
         },
       },
+      staffProfiles: {
+        where: { deletedAt: null },
+        orderBy: { position: 'asc' },
+        select: STAFF_PROFILE_SUMMARY_SELECT,
+      },
     },
   });
 
@@ -209,7 +218,7 @@ router.post('/posts', async (req, res) => {
         data: {
           websiteId: website.id,
           postName: input.postName,
-          slug: input.slug ?? (await findFreePostSlug(tx, website.id, input.header)),
+          slug: input.slug ?? (await findFreeSlug(tx.post, website.id, input.header)),
           header: input.header,
           subHeader: input.subHeader,
           postDate: fromDateOnly(input.postDate),
@@ -399,7 +408,8 @@ router.post('/posts/:id/restore', async (req, res) => {
   revalidate(post.websiteId, { postId: post.id });
 });
 
-// POST /api/siteOwner/uploads/sign — one signed upload for the website's Cloudinary folder.
+// POST /api/siteOwner/uploads/sign — one signed upload for the website's Cloudinary folder, in the
+// subfolder for what the images are for (posts, staff, galleries/<name>) when it is named.
 // The browser uploads the files straight to Cloudinary; nothing is written to the database.
 // Rate limited per account (lib/rateLimit.js).
 router.post('/uploads/sign', uploadSignRateLimit, async (req, res) => {
@@ -411,7 +421,9 @@ router.post('/uploads/sign', uploadSignRateLimit, async (req, res) => {
   });
   if (!website) throw new ServerError(404, WEBSITE_NOT_FOUND);
 
-  res.json({ data: signUpload(website.mediaFolder) });
+  res.json({
+    data: signUpload(website.mediaFolder, uploadSubfolder(input.kind, input.galleryName)),
+  });
 });
 
 module.exports = router;

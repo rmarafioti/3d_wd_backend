@@ -166,7 +166,7 @@ One check per rule from `CLAUDE.md` (Role Ownership Check Rule, Anti-Patterns, P
 - CSRF required on POST/PATCH/DELETE: `middleware/requireCsrfHeader.js` mounted before the routers in `app.js`.
 - Multi-row writes in one `$transaction`; every audit event written with `tx` inside the change's transaction (`grep -rn 'recordAuditEvent' api`), and every mutating route writes one.
 - `revalidate(` called after the response, never awaited: `grep -rn 'revalidate(' api` and read each.
-- No hard deletes: `grep -rn -E '\.(delete|deleteMany)\(' --include='*.js' --exclude='*.test.js' api services lib scripts prisma` shows only `element`, `image` and `galleryImage` deletes inside an edit's transaction.
+- No hard deletes: `grep -rn -E '\.(delete|deleteMany)\(' --include='*.js' --exclude='*.test.js' api services lib scripts prisma` shows only `element`, `image`, `galleryImage`, `portfolioImage` and `staffProfileLink` deletes inside an edit's transaction.
 - Inactive accounts and websites honoured (`requireAuth`, `requireApiKey`, `lib/ownership.js`, `services/revalidate.js`).
 - Emails lowercased in `validation/`, and every website URL through `normalizeUrl` (`lib/normalizeUrl.js`) before it is compared or saved.
 - CORS origin from `CORS_ORIGIN`, never `*`.
@@ -272,6 +272,8 @@ At the full sweep's Tuning (After), a finding that recurs after a `none` is the 
   3. The tracker then shows whether each focused check works. One whose finding escapes again is sharpened or scripted. One with no hits in 2 full sweeps while diffs touched its area is pruned, and its rule stays (a check whose area nothing touched proves nothing, so it stays).
 
   A repeat that a written rule already covers needs a script or shorter wording, not more words. The aim is fewer findings per review over time.
+
+- **Quarters and the tracker's rows:** a quarter is the calendar quarter (Q1 is January to March), and its full sweep is the one `reminders.yml` opens on the first Monday of January, April, July and October ("Full code sweep, YYYY-Qn"). A full sweep run outside that schedule (the first ever, or on Rich's ask) counts for the quarter it falls in. Tuning reads only the rows since the previous full sweep, plus older rows of the same kind as a new finding. Rows are never deleted: at each Q1 full sweep, the rows dated before January 1 of the year just ended move to the sheet's Archive tab.
 
 ## 10. Done when
 

@@ -1,4 +1,5 @@
-// Request tests for the public routes (api/public/index.js): posts, galleries and the contact form.
+// Request tests for the public routes (api/public/index.js): posts, galleries, staff profiles and
+// the contact form.
 require('../../testing/setup');
 const { describe, it, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -19,6 +20,7 @@ const {
   imageElement,
   createPost,
   createGallery,
+  createStaffProfile,
   createAbility,
   assertNoSecrets,
 } = require('../../testing/helpers');
@@ -552,5 +554,169 @@ describe('POST /api/public/contact', () => {
     assert.equal(res.status, 429);
     assert.deepEqual(res.body, TOO_MANY_REQUESTS);
     assert.equal(other.status, 201);
+  });
+});
+
+describe('GET /api/public/staffProfiles', () => {
+  const STAFF_PROFILE_NOT_FOUND = { error: { message: 'Staff profile not found.' } };
+
+  function fetchStaff(apiKey, slug = '') {
+    const path = slug ? `/api/public/staffProfiles/${slug}` : '/api/public/staffProfiles';
+    return request(app).get(path).set('Authorization', `Bearer ${apiKey}`);
+  }
+
+  // A website whose Staff Profiles ability is live, on and portrait, unless overridden.
+  async function websiteWithStaff(abilityOverrides = {}) {
+    const created = await createWebsite();
+    await createAbility(created.website, 'staffProfiles', {
+      frame: 'portrait',
+      status: 'live',
+      placement: 'live',
+      ...abilityOverrides,
+    });
+    return created;
+  }
+
+  // A portrait main photo's columns, cropped 800 × 1000 from 1000 × 1500.
+  function photoColumns(website) {
+    return {
+      photoSrc: imageSrc(website, 'jess'),
+      photoWidth: 1000,
+      photoHeight: 1500,
+      photoAltText: 'Jess',
+      photoCropX: 100,
+      photoCropY: 200,
+      photoCropWidth: 800,
+      photoCropHeight: 1000,
+    };
+  }
+
+  it("returns the website's published profiles in the owner's order, with photo and links, no portfolio", async () => {
+    const { website, apiKey } = await websiteWithStaff();
+    const second = await createStaffProfile(website, { name: 'Sam', slug: 'sam', position: 1 });
+    const first = await createStaffProfile(website, {
+      name: 'Jess',
+      slug: 'jess',
+      position: 0,
+      bio: 'Groomer',
+      ...photoColumns(website),
+      links: [{ text: 'Instagram', url: 'https://instagram.com/jess' }],
+      portfolio: [image(website)],
+    });
+    await createStaffProfile(website, { status: 'draft' });
+    await createStaffProfile(website, { deletedAt: new Date() });
+    const { website: other } = await websiteWithStaff();
+    await createStaffProfile(other);
+
+    const res = await fetchStaff(apiKey);
+
+    assert.equal(res.status, 200);
+    const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_FOLDER } = process.env;
+    assert.deepEqual(res.body, {
+      data: [
+        {
+          id: first.id,
+          slug: 'jess',
+          name: 'Jess',
+          photo: {
+            src: `https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/image/upload/c_crop,x_100,y_200,w_800,h_1000/v1760000000/${CLOUDINARY_FOLDER}/${website.mediaFolder}/jess.jpg`,
+            width: 800,
+            height: 1000,
+            altText: 'Jess',
+          },
+          links: [{ text: 'Instagram', url: 'https://instagram.com/jess' }],
+        },
+        { id: second.id, slug: 'sam', name: 'Sam', photo: null, links: [] },
+      ],
+    });
+    await assertNoSecrets(res.body);
+  });
+
+  it('returns one profile by its slug with everything, its portfolio in order', async () => {
+    const { website, apiKey } = await websiteWithStaff();
+    const profile = await createStaffProfile(website, {
+      name: 'Jess',
+      slug: 'jess',
+      bio: 'Groomer.\nLoves poodles.',
+      email: 'jess@example.com',
+      portfolio: [
+        image(website, { src: imageSrc(website, 'two'), caption: 'Second' }),
+        image(website, {
+          src: imageSrc(website, 'one'),
+          thumbnailX: 0,
+          thumbnailY: 0,
+          thumbnailWidth: 600,
+          thumbnailHeight: 600,
+        }),
+      ],
+    });
+
+    const res = await fetchStaff(apiKey, 'jess');
+
+    assert.equal(res.status, 200);
+    const { data } = res.body;
+    assert.equal(data.id, profile.id);
+    assert.equal(data.bio, 'Groomer.\nLoves poodles.');
+    assert.equal(data.email, 'jess@example.com');
+    assert.equal(data.photo, null);
+    assert.deepEqual(data.links, []);
+    assert.deepEqual(
+      data.portfolio.map((item) => [item.src, item.caption, item.thumbnail?.width ?? null]),
+      [
+        [imageSrc(website, 'two'), 'Second', null],
+        [imageSrc(website, 'one'), null, 600],
+      ],
+    );
+    assert.ok(data.portfolio.every((item) => !('id' in item)));
+  });
+
+  it('gives the email link its words, "Contact me" when blank, and none without an email', async () => {
+    const { website, apiKey } = await websiteWithStaff();
+    await createStaffProfile(website, {
+      slug: 'words',
+      email: 'jess@example.com',
+      emailText: 'Email me',
+    });
+    await createStaffProfile(website, { slug: 'default', email: 'sam@example.com' });
+    await createStaffProfile(website, { slug: 'none' });
+
+    const texts = [];
+    for (const slug of ['words', 'default', 'none']) {
+      texts.push((await fetchStaff(apiKey, slug)).body.data.emailText);
+    }
+
+    assert.deepEqual(texts, ['Email me', 'Contact me', null]);
+  });
+
+  it('shows nothing while Staff Profiles is added but not live, turned off, or removed', async () => {
+    for (const overrides of [
+      { status: 'added', placement: 'requested' },
+      { turnedOn: false },
+      { removedAt: new Date() },
+    ]) {
+      const { website, apiKey } = await websiteWithStaff(overrides);
+      await createStaffProfile(website, { slug: 'jess' });
+
+      const list = await fetchStaff(apiKey);
+      const one = await fetchStaff(apiKey, 'jess');
+
+      assert.deepEqual(list.body, { data: [] }, JSON.stringify(overrides));
+      assert.equal(one.status, 404);
+      assert.deepEqual(one.body, STAFF_PROFILE_NOT_FOUND);
+    }
+  });
+
+  it("returns 404 for a draft, a deleted profile or another website's", async () => {
+    const { website, apiKey } = await websiteWithStaff();
+    await createStaffProfile(website, { slug: 'draft', status: 'draft' });
+    await createStaffProfile(website, { slug: 'deleted', deletedAt: new Date() });
+    const { website: other } = await websiteWithStaff();
+    await createStaffProfile(other, { slug: 'theirs' });
+
+    for (const slug of ['draft', 'deleted', 'theirs', 'nobody']) {
+      const res = await fetchStaff(apiKey, slug);
+      assert.equal(res.status, 404, slug);
+      assert.deepEqual(res.body, STAFF_PROFILE_NOT_FOUND);
+    }
   });
 });

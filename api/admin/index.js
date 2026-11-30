@@ -20,13 +20,19 @@ const {
   encryptSecret,
 } = require('../../lib/crypto');
 const { AUDIT_ACTIONS, recordAuditEvent, recordContentEvent } = require('../../lib/audit');
-const { ABILITY_SELECT, toAbility, recordAbilityEvent } = require('../../lib/abilities');
+const {
+  ABILITY_SELECT,
+  toAbility,
+  hasAbilityPlacement,
+  recordAbilityEvent,
+} = require('../../lib/abilities');
 const {
   ABILITY_LIVE_MESSAGES,
   notifyWebsiteOwners,
   galleryLiveMessage,
 } = require('../../lib/notifications');
 const { toPage } = require('../../lib/paging');
+const revalidate = require('../../services/revalidate');
 const notifications = require('./notifications');
 const threads = require('./threads');
 const deleted = require('./deleted');
@@ -208,8 +214,8 @@ function toAdminGallerySummary({ images, ...gallery }) {
 // GET /api/admin/accounts — every site owner (active and inactive) with their linked websites, each
 // with its abilities (not removed, in the order they were added; the request note is how the site
 // owner says where the ability goes), its post summaries (names and statuses only, not deleted,
-// drafts included, newest first) and its gallery summaries (not deleted, newest first, each with
-// its request note).
+// drafts included, newest first), its gallery summaries (not deleted, newest first, each with
+// its request note) and its staff profile summaries (not deleted, in the team page's order).
 router.get('/accounts', async (req, res) => {
   const accounts = await prisma.account.findMany({
     where: { role: 'site_owner' },
@@ -236,6 +242,11 @@ router.get('/accounts', async (req, res) => {
                 where: { deletedAt: null },
                 orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
                 select: ADMIN_GALLERY_SELECT,
+              },
+              staffProfiles: {
+                where: { deletedAt: null },
+                orderBy: { position: 'asc' },
+                select: { id: true, name: true, slug: true, status: true },
               },
             },
           },
@@ -429,9 +440,9 @@ router.post('/accounts/:id/websites', async (req, res) => {
 
 // PATCH /api/admin/abilities/:id/status — body { status: 'live' }. Sets an ability live once its
 // code is wired into the client website. Photo Galleries goes live on its own, with no request;
-// each gallery is then set live by the route below. Posts are one switch: their request form must
-// be waiting, and setting them live places them too. A removed ability is a 404. The website's
-// site owners get an automatic update in the same transaction.
+// each gallery is then set live by the route below. Posts and Staff Profiles are one switch each:
+// their request form must be waiting, and setting them live places them too. A removed ability is
+// a 404. The website's site owners get an automatic update in the same transaction.
 router.patch('/abilities/:id/status', async (req, res) => {
   const { status } = validate(abilityStatusSchema, req.body ?? {});
 
@@ -440,17 +451,17 @@ router.patch('/abilities/:id/status', async (req, res) => {
     select: ABILITY_SELECT,
   });
   if (!ability) throw new ServerError(404, 'Ability not found.');
-  const isPosts = ability.kind === 'posts';
-  const isLive = isPosts ? ability.placement === 'live' : ability.status === 'live';
+  const isPlacedOnAbility = hasAbilityPlacement(ability.kind);
+  const isLive = isPlacedOnAbility ? ability.placement === 'live' : ability.status === 'live';
   if (isLive) throw new ServerError(409, 'This ability is already live.');
-  if (isPosts && ability.placement === null) {
+  if (isPlacedOnAbility && ability.placement === null) {
     throw new ServerError(409, "This ability hasn't been requested yet.");
   }
 
   const updated = await prisma.$transaction(async (tx) => {
     const live = await tx.websiteAbility.update({
       where: { id: ability.id },
-      data: isPosts ? { status, placement: 'live' } : { status },
+      data: isPlacedOnAbility ? { status, placement: 'live' } : { status },
       select: ABILITY_SELECT,
     });
     await recordAbilityEvent(tx, req, AUDIT_ACTIONS.ABILITY_LIVE, live);
@@ -459,6 +470,8 @@ router.patch('/abilities/:id/status', async (req, res) => {
   });
 
   res.json({ data: toAbility(updated) });
+  // Staff profiles are public only once their ability is live; posts and galleries don't wait.
+  if (updated.kind === 'staffProfiles') revalidate(updated.websiteId, { ability: updated.kind });
 });
 
 // PATCH /api/admin/galleries/:id/placement — body { placement: 'live' }. Sets a requested gallery

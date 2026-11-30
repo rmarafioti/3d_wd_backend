@@ -34,7 +34,7 @@ function unique() {
 // Run in beforeEach: every test starts from an empty database and empty rate limit counts.
 async function resetState() {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE thread_message, thread, notification_recipient, notification, website_ability, gallery_image, gallery, element, image, post, account_website, website, account, audit_event, inquiry, website_inquiry CASCADE',
+    'TRUNCATE TABLE thread_message, thread, notification_recipient, notification, website_ability, gallery_image, gallery, staff_profile_link, portfolio_image, staff_profile, element, image, post, account_website, website, account, audit_event, inquiry, website_inquiry CASCADE',
   );
   await resetRateLimits();
 }
@@ -157,6 +157,30 @@ function createGallery(website, { images = [], ...overrides } = {}) {
       );
     }
     return { ...gallery, images: created };
+  });
+}
+
+// Creates a staff profile with its links ({ text, url }) and portfolio (rows of portfolio_image's
+// columns, without staffProfileId and position), in list order. The slug is unique and the profile
+// goes after any created before it, unless either is passed. Returns it with links and portfolio.
+function createStaffProfile(website, { links = [], portfolio = [], ...overrides } = {}) {
+  return prisma.$transaction(async (tx) => {
+    const n = unique();
+    const profile = await tx.staffProfile.create({
+      data: { websiteId: website.id, name: 'Jess', slug: `jess-${n}`, position: n, ...overrides },
+    });
+    for (const [position, link] of links.entries()) {
+      await tx.staffProfileLink.create({ data: { ...link, staffProfileId: profile.id, position } });
+    }
+    const created = [];
+    for (const [position, image] of portfolio.entries()) {
+      created.push(
+        await tx.portfolioImage.create({
+          data: { ...image, staffProfileId: profile.id, position },
+        }),
+      );
+    }
+    return { ...profile, portfolio: created };
   });
 }
 
@@ -297,6 +321,7 @@ module.exports = {
   imageElement,
   createPost,
   createGallery,
+  createStaffProfile,
   createAbility,
   createOwnerWithWebsite,
   createNotification,

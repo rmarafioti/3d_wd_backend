@@ -144,13 +144,74 @@ Table website_ability {
   turned_on    bool     [not null, default: true]  // the site owner's switch: off hides its content publicly
   request_note string   [null]       // the request form: where on the site it goes
   requested_at datetime [null]
-  placement    placement [null]      // posts only: requested → live; null until the form is sent
-  removed_at   datetime [null]       // galleries only; set by Remove, cleared when added again
+  placement    placement [null]      // posts and staff profiles: requested → live; null until the form is sent
+  frame        profile_frame [null]  // staff profiles only (a CHECK makes it required there): square or portrait, set on the first add, never changed
+  removed_at   datetime [null]       // galleries and staff profiles; set by Remove, cleared when added again
   created_at   datetime [not null, default: now()]
   updated_at   datetime [not null]
 
   indexes {
     (website_id, kind) [unique]  // one row per website and ability, reused when added again
+  }
+}
+
+Table staff_profile {            // one staff member: the team page lists them, each has its own page
+  id                string   [primary key, default: uuid v7]
+  website_id        string   [not null]
+  slug              string   [not null]   // made from the name once, never changed (Post slugs)
+  position          integer  [not null]   // the team page's order; a new or restored profile goes last
+  name              string   [not null]
+  bio               text     [null]       // line breaks kept
+  email             string   [null]       // shown publicly as a mailto: link
+  email_text        string   [null]       // that link's words; null shows "Contact me", kept only with an email
+  photo_src         string   [null]       // the main photo: these eight are all set, or all null
+  photo_width       integer  [null]
+  photo_height      integer  [null]
+  photo_alt_text    string   [null]
+  photo_crop_x      integer  [null]       // the crop to the ability's frame, in the photo's pixels
+  photo_crop_y      integer  [null]
+  photo_crop_width  integer  [null]
+  photo_crop_height integer  [null]
+  status            staff_profile_status [not null, default: 'published']
+  publish_at        datetime [null]       // a draft's go-live date (Scheduled publish)
+  published_at      datetime [null]
+  deleted_at        datetime [null]       // soft delete; restorable for 30 days
+  created_at        datetime [not null, default: now()]
+  updated_at        datetime [not null]
+
+  indexes {
+    (website_id, slug) [unique]  // deleted profiles included, so a slug is never reused
+    (status, publish_at)
+    (website_id, deleted_at)
+    (website_id, position)
+  }
+}
+
+Table staff_profile_link {       // at most 4 per profile; an edit replaces them all
+  id               string  [primary key, default: uuid v7]
+  staff_profile_id string  [not null]
+  position         integer [not null]
+  text             string  [not null]
+  url              string  [not null]   // https only
+
+  indexes {
+    (staff_profile_id, position)
+  }
+}
+
+Table portfolio_image {          // at most 20 per profile: the same columns as gallery_image
+  id               string  [primary key, default: uuid v7]
+  staff_profile_id string  [not null]
+  position         integer [not null]
+  src              string  [not null]
+  width            integer [not null]
+  height           integer [not null]
+  alt_text         string  [not null]
+  caption          string  [null]
+  thumbnail_x … mobile_height  integer [null]   // the eight crop columns, as gallery_image's
+
+  indexes {
+    (staff_profile_id, position)
   }
 }
 
@@ -282,9 +343,20 @@ Enum gallery_status {
   published
 }
 
+Enum staff_profile_status {
+  draft
+  published
+}
+
 Enum ability_kind {
   posts
   galleries
+  staffProfiles
+}
+
+Enum profile_frame {  // a Staff Profiles ability's main photo shape
+  square              // 1:1
+  portrait            // 4:5
 }
 
 Enum ability_status {
@@ -324,6 +396,9 @@ Ref: image.post_id > post.id        // a post can have many images
 Ref: gallery.website_id > website.id         // a website can have many galleries
 Ref: gallery_image.gallery_id > gallery.id   // a gallery can have many images
 Ref: website_ability.website_id > website.id // a website has one row per ability
+Ref: staff_profile.website_id > website.id   // a website can have up to 15 staff profiles
+Ref: staff_profile_link.staff_profile_id > staff_profile.id
+Ref: portfolio_image.staff_profile_id > staff_profile.id
 Ref: notification.created_by > account.id
 Ref: notification_recipient.notification_id > notification.id
 Ref: notification_recipient.account_id > account.id
@@ -337,7 +412,7 @@ Ref: website_inquiry.website_id > website.id
 
 ### Prisma conventions
 
-- Use the current stable Prisma. Models are PascalCase singular (`Account`, `Website`, `AccountWebsite`, `Post`, `Element`, `Image`, `Gallery`, `GalleryImage`, `WebsiteAbility`, `AuditEvent`, `Notification`, `NotificationRecipient`, `Thread`, `ThreadMessage`, `Inquiry`) mapped to the snake_case tables above with `@@map`.
+- Use the current stable Prisma. Models are PascalCase singular (`Account`, `Website`, `AccountWebsite`, `Post`, `Element`, `Image`, `Gallery`, `GalleryImage`, `StaffProfile`, `StaffProfileLink`, `PortfolioImage`, `WebsiteAbility`, `AuditEvent`, `Notification`, `NotificationRecipient`, `Thread`, `ThreadMessage`, `Inquiry`) mapped to the snake_case tables above with `@@map`.
 - Every snake_case column has a camelCase field with `@map` (e.g. `apiKeyHash String @unique @map("api_key_hash")`), so nothing snake_case ever reaches an API response.
 - Every `id`: `String @id @default(uuid(7))`. UUIDv7 is time-ordered, so `orderBy: { id: 'asc' }` returns rows in the order they were created.
 - A post's body is its `element` rows, and a gallery's images its `gallery_image` rows, both read with `orderBy: { position: 'asc' }`. Elements are reordered on edit, so they carry an explicit `position` instead of relying on id order; an image's place in the post is its element's position.
@@ -413,6 +488,17 @@ Set once, when a website is created (Create an Account or Link a Website, new-we
 
 The migration that adds the column backfills every existing website by the same rule (locally, Stevie The Dog → `steviethedog`).
 
+Inside its folder, uploads are sorted by what they are for, the subfolder signed by Sign an Upload's `kind`:
+
+```
+3dwd/steviethedog/
+  posts/                      post images
+  staff/                      staff profile photos and portfolio images
+  galleries/our-interior/     one folder per gallery, by its name in slug form
+```
+
+Images uploaded before subfolders stay at the folder's top, and an image is accepted from anywhere inside the website's folder (`lib/cloudinary.js` → `isInFolder`). The upload cleanup lists by the environment's root, so it reaches every subfolder. A client website's `remotePatterns` end in `<media_folder>/**`, which matches them too.
+
 ### Gallery crops
 
 A gallery image is uploaded once. Its thumbnail and mobile versions are not separate uploads: the site owner picks a rectangle of the stored image for each, saved as four numbers (`thumbnail_x`, `thumbnail_y`, `thumbnail_width`, `thumbnail_height`, and the same for mobile), and the public API turns each into a Cloudinary delivery URL that cuts that rectangle out (`lib/cloudinary.js` → `croppedSrc`). A gallery's crops are consistent: all of its images have a thumbnail crop or none do, the same for mobile crops, and every mobile crop has one shape (`docs/endpoints.md` → Validation rules):
@@ -422,6 +508,10 @@ https://res.cloudinary.com/<cloud name>/image/upload/c_crop,x_200,y_0,w_800,h_80
 ```
 
 Cloudinary builds the cropped version the first time the URL is requested and caches it, so nothing extra is stored and a changed crop costs nothing. This needs Cloudinary's "strict transformations" setting off, which it is in 3DWD's account; turning it on would break every cropped URL. The crop is in the stored image's pixels, so the cropped version is exactly the crop's `width` × `height`, which is what the public API returns for `<Image>`. A cropped URL has one more path segment than a stored `src` (the crop, before the version), so a client website that shows gallery crops needs the two extra `remotePatterns` entries in Client websites, below.
+
+### Staff profile photos
+
+A staff profile's main photo is uploaded like a gallery image, and cropped the same way: four numbers (`photo_crop_x`, `photo_crop_y`, `photo_crop_width`, `photo_crop_height`) that the public API turns into a `croppedSrc` URL. The crop is required, and its shape is the website's frame, set on its Staff Profiles ability: `square` (1:1) or `portrait` (4:5), within the same 1% allowance as gallery mobile crops (`lib/staffProfiles.js` → `assertPhotoFrame`). The public API returns only the cropped version, so every photo on a team page is the same shape. Portfolio images are gallery images in their own table, with the same crops and rules.
 
 ### Gallery slugs
 
@@ -436,7 +526,7 @@ It is never made from `galleryName`. Galleries created before this rule keep the
 
 A post's `slug` is its readable address on the client website (`/blog/why-dbt-tests-matter`); the website finds the post by it in `GET /api/public/posts`. It is set once, when the post is created, and never changed, not even when the header is edited, so a shared link keeps working (`lib/slug.js`).
 
-The site owner may enter one on the create form (its Web address, which shows the header's address as its placeholder while blank and is then sent blank). It is put through steps 1 and 2 below (`toPostSlug`, from `validation/post.js`), at most 60 characters as typed, and must keep a letter or digit. If any post on the website has it, deleted ones included, the create is refused (`409`), never given `-2`, since the site owner chose it (`assertSlugAvailable`). Otherwise it is made from the header (`toPostSlug`, `findFreePostSlug`):
+The site owner may enter one on the create form (its Web address, which shows the header's address as its placeholder while blank and is then sent blank). It is put through steps 1 and 2 below (`toSlug`, from `validation/post.js`), at most 60 characters as typed, and must keep a letter or digit. If any post on the website has it, deleted ones included, the create is refused (`409`), never given `-2`, since the site owner chose it (`assertSlugAvailable`). Otherwise it is made from the header (`toSlug`, `findFreeSlug`):
 
 1. Take the `header`, decompose it (Unicode NFD) and remove the accent marks (U+0300–U+036F), then lowercase it.
 2. Turn every run of characters that aren't `a`–`z` or `0`–`9` into one hyphen, and trim hyphens from both ends.
@@ -454,23 +544,25 @@ The site owner may enter one on the create form (its Web address, which shows th
 
 A letter that doesn't decompose into a base letter and a mark (`ß`, `ø`, `æ`, `ł`) becomes a hyphen (`Straße` → `stra-e`).
 
+A staff profile's slug is made from its name by the same steps 1 to 5, against the website's other profiles (`Jess Rivera` → `jess-rivera`, then `jess-rivera-2`); there is no slug to enter. It never changes, even when the name is edited.
+
 The `add_post_slug` migration gave every post that existed a slug by the same rule, written in SQL (its test checks the two agree): on each website, the earliest post took the slug and later ones `-2`, `-3`. The column's database default, 8 random hex characters, gave posts with no letter or digit in their header their code, and covers a post created by the previous code while that deploy rolled out. The app always sets the slug itself.
 
 ### Upload cleanup
 
-The database is the record of which images are kept. Post and gallery saves never call Cloudinary: an image removed in an edit, uploaded for a save that then failed, or on a deleted post or gallery, is left for the cleanup.
+The database is the record of which images are kept. Post, gallery and staff profile saves never call Cloudinary: an image removed in an edit, uploaded for a save that then failed, or on a deleted post, gallery or profile, is left for the cleanup.
 
 `npm run sweep:uploads` (`scripts/sweepUploads.js`, running `services/sweepUploads.js`):
 
 - lists every image under `<CLOUDINARY_FOLDER>/` uploaded more than 24 hours ago (Cloudinary Admin API);
-- deletes each one that no kept `image.src` or `gallery_image.src` refers to. An image row is kept while its post or gallery is published or a draft (drafts keep their images), or was deleted less than 30 days ago (removing Photo Galleries deletes the website's galleries, so the same 30 days apply). After 30 days a deleted post's or gallery's images are deleted, unless a post or gallery that is still kept uses the same `src`. Image rows themselves are never deleted by the cleanup;
+- deletes each one that no kept `image.src`, `gallery_image.src`, `portfolio_image.src` or `staff_profile.photo_src` refers to. An image is kept while its post, gallery or staff profile is published or a draft (drafts keep their images), or was deleted less than 30 days ago (removing Photo Galleries or Staff Profiles deletes the website's galleries or profiles, so the same 30 days apply). After 30 days a deleted item's images are deleted, unless an item that is still kept uses the same `src`. Image rows themselves are never deleted by the cleanup;
 - never touches anything outside `CLOUDINARY_FOLDER`, so a local run can't delete production images, nor the reverse.
 
 Uploads happen at Publish and the save follows straight away, so 24 hours leaves a wide margin: an image is never swept before its post is saved. The 30 days for a deleted post or gallery match how long database backups are kept, so a restored backup still has its images, and a mistaken delete can be undone with them (`DELETED_GRACE_MS` in `lib/retention.js`, since a site owner can restore a deleted post or gallery, and add a removed Photo Galleries ability back with its galleries, for the same 30 days, through the same cutoff, `restoreCutoff`, so anything a restore accepts still has its images; it may come down to 15 days if storage gets tight). The script is safe to re-run. Locally it is run by hand; in production, a daily Render cron job runs it.
 
 ### Scheduled publish
 
-`npm run publish:scheduled` (`scripts/publishScheduled.js`, running `services/publishScheduled.js`) publishes every draft post and gallery whose `publish_at` has passed, clears `publish_at`, writes the audit event with no actor and revalidates the website (`docs/endpoints.md` → Scheduled Publish). It needs `DATABASE_URL` and `SECRET_ENCRYPTION_KEY` (to decrypt the webhook secrets). Safe to re-run. Production runs it every 15 minutes as a Render cron job; locally and on staging it is run by hand. Scheduled drafts keep their images, as every draft does (Upload cleanup).
+`npm run publish:scheduled` (`scripts/publishScheduled.js`, running `services/publishScheduled.js`) publishes every draft post, gallery and staff profile whose `publish_at` has passed, clears `publish_at`, writes the audit event with no actor and revalidates the website (`docs/endpoints.md` → Scheduled Publish). It needs `DATABASE_URL` and `SECRET_ENCRYPTION_KEY` (to decrypt the webhook secrets). Safe to re-run. Production runs it every 15 minutes as a Render cron job; locally and on staging it is run by hand. Scheduled drafts keep their images, as every draft does (Upload cleanup).
 
 ### Client websites
 

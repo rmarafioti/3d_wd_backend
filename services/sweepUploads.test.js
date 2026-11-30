@@ -10,6 +10,7 @@ const {
   createWebsite,
   createPost,
   createGallery,
+  createStaffProfile,
   paragraph,
   imageElement,
   imageSrc,
@@ -130,6 +131,69 @@ describe('sweepUploads', () => {
 
     assert.deepEqual(result, { checked: 4, deleted: 1 });
     assert.deepEqual(deletedIds(fetchMock), ['3dwd-test/stevie/expired']);
+  });
+
+  it("keeps staff profile photos and portfolios, and a deleted profile's for 30 days", async () => {
+    const { website } = await createWebsite({ mediaFolder: 'stevie' });
+    const portfolioImage = (name) => ({
+      src: imageSrc(website, name),
+      width: 1,
+      height: 1,
+      altText: 'A',
+    });
+    await createStaffProfile(website, {
+      status: 'draft',
+      photoSrc: imageSrc(website, 'photo'),
+      photoWidth: 1,
+      photoHeight: 1,
+      photoAltText: 'A',
+      photoCropX: 0,
+      photoCropY: 0,
+      photoCropWidth: 1,
+      photoCropHeight: 1,
+      portfolio: [portfolioImage('work')],
+    });
+    await createStaffProfile(website, {
+      deletedAt: new Date(Date.now() - 29 * DAY_MS),
+      portfolio: [portfolioImage('recent')],
+    });
+    await createStaffProfile(website, {
+      deletedAt: new Date(Date.now() - 31 * DAY_MS),
+      portfolio: [portfolioImage('expired')],
+    });
+    const fetchMock = mockAdminApi(
+      ['photo', 'work', 'recent', 'expired'].map((name) =>
+        uploadedAgo(`3dwd-test/stevie/${name}`, 40 * DAY_MS),
+      ),
+    );
+
+    const result = await sweepUploads();
+
+    assert.deepEqual(result, { checked: 4, deleted: 1 });
+    assert.deepEqual(deletedIds(fetchMock), ['3dwd-test/stevie/expired']);
+  });
+
+  it("reaches the website's subfolders: keeps a used file there and deletes an unused one", async () => {
+    const { website } = await createWebsite({ mediaFolder: 'stevie' });
+    await createGallery(website, {
+      images: [
+        {
+          src: imageSrc(website, 'galleries/our-interior/kept'),
+          width: 1,
+          height: 1,
+          altText: 'A',
+        },
+      ],
+    });
+    const fetchMock = mockAdminApi([
+      uploadedAgo('3dwd-test/stevie/galleries/our-interior/kept', 2 * DAY_MS),
+      uploadedAgo('3dwd-test/stevie/posts/unused', 2 * DAY_MS),
+    ]);
+
+    const result = await sweepUploads();
+
+    assert.deepEqual(result, { checked: 2, deleted: 1 });
+    assert.deepEqual(deletedIds(fetchMock), ['3dwd-test/stevie/posts/unused']);
   });
 
   it("lists only under this environment's root folder", async () => {

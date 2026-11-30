@@ -14,6 +14,7 @@ const {
   createSiteOwner,
   createPost,
   createGallery,
+  createStaffProfile,
   createAbility,
   createOwnerWithWebsite,
   createNotification,
@@ -507,7 +508,97 @@ describe('POST /api/siteOwner/deleted/restore', () => {
     assert.deepEqual(res.body, {
       error: {
         message: 'Please fix the highlighted fields.',
-        fields: { 'items.0.type': 'Type must be post, gallery, update or thread.' },
+        fields: { 'items.0.type': 'Type must be post, gallery, staff profile, update or thread.' },
+      },
+    });
+  });
+});
+
+describe('Recently Deleted staff profiles', () => {
+  it('lists a deleted staff profile by its name and website', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    await createAbility(website, 'staffProfiles', { frame: 'square' });
+    const profile = await createStaffProfile(website, { name: 'Jess', deletedAt: daysAgo(1) });
+
+    const res = await request(app)
+      .get('/api/siteOwner/deleted')
+      .set('Cookie', sessionCookie(owner));
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(
+      res.body.data.map(({ type, id, name, websiteId }) => ({ type, id, name, websiteId })),
+      [{ type: 'staffProfile', id: profile.id, name: 'Jess', websiteId: website.id }],
+    );
+  });
+
+  it('restores a staff profile last in the order, with its status, and revalidates', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    await createAbility(website, 'staffProfiles', { frame: 'square' });
+    const profile = await createStaffProfile(website, {
+      status: 'draft',
+      position: 0,
+      deletedAt: daysAgo(1),
+      portfolio: [{ src: imageSrc(website), width: 10, height: 10, altText: 'A' }],
+    });
+    await createStaffProfile(website, { position: 3 });
+    const item = { type: 'staffProfile', id: profile.id };
+
+    const res = await post(owner, '/api/siteOwner/deleted/restore').send({ items: [item] });
+
+    assert.deepEqual(res.body, { data: { restored: [item], failed: [] } });
+    const stored = await prisma.staffProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    assert.equal(stored.deletedAt, null);
+    assert.equal(stored.status, 'draft');
+    assert.equal(stored.position, 4);
+    assert.equal(await prisma.portfolioImage.count(), 1);
+    assert.deepEqual(await auditEvents(), [
+      {
+        action: 'staff_profile.restored',
+        actorId: owner.id,
+        actorEmail: owner.email,
+        targetType: 'staffProfile',
+        targetId: profile.id,
+        metadata: { websiteId: website.id },
+      },
+    ]);
+    await waitFor(() => assert.equal(fetchMock.mock.callCount(), 1));
+    const [, options] = fetchMock.mock.calls[0].arguments;
+    assert.deepEqual(JSON.parse(options.body), {
+      websiteId: website.id,
+      staffProfileId: profile.id,
+    });
+  });
+
+  it('fails a profile on a full website, and one whose Staff Profiles was removed', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    await createAbility(website, 'staffProfiles', { frame: 'square' });
+    for (let i = 0; i < 15; i += 1) await createStaffProfile(website);
+    const full = await createStaffProfile(website, { deletedAt: daysAgo(1) });
+    const { website: removedSite } = await createOwnerWithWebsite();
+    await prisma.accountWebsite.create({
+      data: { accountId: owner.id, websiteId: removedSite.id },
+    });
+    await createAbility(removedSite, 'staffProfiles', { frame: 'square', removedAt: daysAgo(1) });
+    const removed = await createStaffProfile(removedSite, { deletedAt: daysAgo(1) });
+
+    const res = await post(owner, '/api/siteOwner/deleted/restore').send({
+      items: [
+        { type: 'staffProfile', id: full.id },
+        { type: 'staffProfile', id: removed.id },
+      ],
+    });
+
+    assert.deepEqual(res.body, {
+      data: {
+        restored: [],
+        failed: [
+          {
+            type: 'staffProfile',
+            id: full.id,
+            message: 'A website can have at most 15 staff profiles.',
+          },
+          { type: 'staffProfile', id: removed.id, message: 'Staff profile not found.' },
+        ],
       },
     });
   });

@@ -10,8 +10,10 @@ const { ownedWebsiteWhere } = require('../../lib/ownership');
 const { restoreCutoff } = require('../../lib/retention');
 const {
   ABILITY_SELECT,
+  ABILITY_ITEMS,
   findOwnedAbility,
   toAbility,
+  hasAbilityPlacement,
   recordAbilityEvent,
 } = require('../../lib/abilities');
 const { AUDIT_ACTIONS, recordContentEvent } = require('../../lib/audit');
@@ -29,41 +31,48 @@ const POSTS_STAY = "Posts can't be removed.";
 const GALLERIES_PER_GALLERY = 'Photo Galleries are requested one gallery at a time.';
 const NOT_REQUESTED = "This ability hasn't been requested yet.";
 
-// One gallery event per gallery that removing or restoring the ability deleted or brought back.
-async function recordGalleryEvents(tx, req, action, galleries) {
-  for (const gallery of galleries) {
-    await recordContentEvent(tx, req, action, 'gallery', gallery);
+// Soft-deletes or restores the ability's items (`where` picks them) with one event each, inside the
+// caller's transaction, and returns them.
+async function setItemsDeletedAt(tx, req, kind, where, data, action) {
+  const { model } = ABILITY_ITEMS[kind];
+  const items = await tx[model].findMany({ where, select: { id: true, websiteId: true } });
+  await tx[model].updateMany({ where: { id: { in: items.map((item) => item.id) } }, data });
+  for (const item of items) {
+    await recordContentEvent(tx, req, action, model, item);
   }
+  return items;
 }
 
-// A first add, or an add more than 30 days after a removal, once the galleries it deleted are
-// gone for good. The ability keeps its status and switch: removing it never unwired its code, and
-// each new gallery is requested on its own.
-async function addAbility(tx, req, websiteId, kind, removed) {
+// A first add, or an add more than 30 days after a removal, once the items it deleted are gone for
+// good. The ability keeps its status, switch, placement and frame: removing it never unwired its
+// code. A Staff Profiles frame is set here, on the first add only.
+async function addAbility(tx, req, websiteId, input, removed) {
   const ability = removed
     ? await tx.websiteAbility.update({
         where: { id: removed.id },
         data: { removedAt: null },
         select: ABILITY_SELECT,
       })
-    : await tx.websiteAbility.create({ data: { websiteId, kind }, select: ABILITY_SELECT });
+    : await tx.websiteAbility.create({
+        data: { websiteId, kind: input.kind, frame: input.frame },
+        select: ABILITY_SELECT,
+      });
   await recordAbilityEvent(tx, req, AUDIT_ACTIONS.ABILITY_ADDED, ability);
   return ability;
 }
 
-// An add within 30 days of a removal: the galleries the removal deleted (stamped with its exact
-// time, so galleries deleted one by one before it stay deleted) come back, and the ability keeps
-// the status and switch it had.
+// An add within 30 days of a removal: the items the removal deleted (stamped with its exact time,
+// so items deleted one by one before it stay deleted) come back, and the ability keeps the status,
+// switch, placement and frame it had.
 async function restoreAbility(tx, req, removed) {
-  const galleries = await tx.gallery.findMany({
-    where: { websiteId: removed.websiteId, deletedAt: removed.removedAt },
-    select: { id: true, websiteId: true },
-  });
-  await tx.gallery.updateMany({
-    where: { id: { in: galleries.map((gallery) => gallery.id) } },
-    data: { deletedAt: null },
-  });
-  await recordGalleryEvents(tx, req, AUDIT_ACTIONS.GALLERY_RESTORED, galleries);
+  await setItemsDeletedAt(
+    tx,
+    req,
+    removed.kind,
+    { websiteId: removed.websiteId, deletedAt: removed.removedAt },
+    { deletedAt: null },
+    ABILITY_ITEMS[removed.kind].restored,
+  );
   const ability = await tx.websiteAbility.update({
     where: { id: removed.id },
     data: { removedAt: null },
@@ -73,8 +82,8 @@ async function restoreAbility(tx, req, removed) {
   return ability;
 }
 
-// Saves the posts request note and puts their placement to requested, for the admin to place (or
-// move) posts on the client website. The ability's status is left as it is.
+// Saves the ability's request note and puts its placement to requested, for the admin to place (or
+// move) its posts or staff profiles on the client website. The ability's status is left as it is.
 function saveRequest(req, ability, requestNote, action) {
   return prisma.$transaction(async (tx) => {
     const requested = await tx.websiteAbility.update({
@@ -111,7 +120,7 @@ router.post('/', async (req, res) => {
     ability = await prisma.$transaction((tx) =>
       canRestore
         ? restoreAbility(tx, req, existing)
-        : addAbility(tx, req, website.id, input.kind, existing),
+        : addAbility(tx, req, website.id, input, existing),
     );
   } catch (err) {
     // Safety net: a concurrent add created the row after the check above.
@@ -120,20 +129,21 @@ router.post('/', async (req, res) => {
   }
 
   res.status(201).json({ data: toAbility(ability) });
-  // Restored galleries return to the client website. A plain add shows nothing new there.
+  // Restored items return to the client website. A plain add shows nothing new there.
   if (canRestore) revalidate(website.id, { ability: ability.kind });
 });
 
-// POST /api/siteOwner/abilities/:id/request — the posts request form: where on the client website
-// posts should appear. Sent once, after the first post; deleting every post never asks for it
-// again, and the site owner changes it with the PATCH below. Moves posts' placement to requested
-// for the admin to place them. Photo Galleries are requested per gallery instead (./galleries.js).
+// POST /api/siteOwner/abilities/:id/request — the request form for posts or staff profiles: where
+// on the client website they should appear. Sent once, after the first post or profile; deleting
+// every one never asks for it again, and the site owner changes it with the PATCH below. Moves the
+// placement to requested for the admin to place them. Photo Galleries are requested per gallery
+// instead (./galleries.js).
 router.post('/:id/request', async (req, res) => {
   const input = validate(requestNoteSchema, req.body ?? {});
 
   const ability = await findOwnedAbility(req.user.id, req.params.id);
   if (!ability) throw new ServerError(404, ABILITY_NOT_FOUND);
-  if (ability.kind === 'galleries') throw new ServerError(409, GALLERIES_PER_GALLERY);
+  if (!hasAbilityPlacement(ability.kind)) throw new ServerError(409, GALLERIES_PER_GALLERY);
   if (ability.placement !== null) throw new ServerError(409, ALREADY_REQUESTED);
 
   const updated = await saveRequest(
@@ -148,14 +158,14 @@ router.post('/:id/request', async (req, res) => {
 });
 
 // PATCH /api/siteOwner/abilities/:id/request — the site owner changed their mind about where posts
-// should go, live or not. Replaces the note and puts posts' placement back to
-// requested, so the admin's pill marks it until the component is moved and posts are set live.
+// or staff profiles should go, live or not. Replaces the note and puts the placement back to
+// requested, so the admin's pill marks it until the component is moved and set live.
 router.patch('/:id/request', async (req, res) => {
   const input = validate(requestNoteSchema, req.body ?? {});
 
   const ability = await findOwnedAbility(req.user.id, req.params.id);
   if (!ability) throw new ServerError(404, ABILITY_NOT_FOUND);
-  if (ability.kind === 'galleries') throw new ServerError(409, GALLERIES_PER_GALLERY);
+  if (!hasAbilityPlacement(ability.kind)) throw new ServerError(409, GALLERIES_PER_GALLERY);
   if (!ability.requestedAt) throw new ServerError(409, NOT_REQUESTED);
 
   const updated = await saveRequest(
@@ -199,11 +209,11 @@ router.patch('/:id/turnedOn', async (req, res) => {
   revalidate(ability.websiteId, { ability: ability.kind });
 });
 
-// DELETE /api/siteOwner/abilities/:id — remove Photo Galleries from the website. Its galleries are
-// deleted with the same time stamped on the ability, so adding it back within 30 days can restore
-// exactly those; after that the upload cleanup deletes their images (services/sweepUploads.js).
-// Their go-live dates are cleared, so a gallery that comes back with the ability never publishes
-// by surprise.
+// DELETE /api/siteOwner/abilities/:id — remove Photo Galleries or Staff Profiles from the website.
+// Its galleries or profiles are deleted with the same time stamped on the ability, so adding it
+// back within 30 days can restore exactly those; after that the upload cleanup deletes their images
+// (services/sweepUploads.js). Their go-live dates are cleared, so an item that comes back with the
+// ability never publishes by surprise.
 router.delete('/:id', async (req, res) => {
   const ability = await findOwnedAbility(req.user.id, req.params.id);
   if (!ability) throw new ServerError(404, ABILITY_NOT_FOUND);
@@ -211,15 +221,14 @@ router.delete('/:id', async (req, res) => {
 
   const removedAt = new Date();
   await prisma.$transaction(async (tx) => {
-    const galleries = await tx.gallery.findMany({
-      where: { websiteId: ability.websiteId, deletedAt: null },
-      select: { id: true, websiteId: true },
-    });
-    await tx.gallery.updateMany({
-      where: { id: { in: galleries.map((gallery) => gallery.id) } },
-      data: { deletedAt: removedAt, publishAt: null },
-    });
-    await recordGalleryEvents(tx, req, AUDIT_ACTIONS.GALLERY_DELETED, galleries);
+    await setItemsDeletedAt(
+      tx,
+      req,
+      ability.kind,
+      { websiteId: ability.websiteId, deletedAt: null },
+      { deletedAt: removedAt, publishAt: null },
+      ABILITY_ITEMS[ability.kind].deleted,
+    );
     const removed = await tx.websiteAbility.update({
       where: { id: ability.id },
       data: { removedAt },

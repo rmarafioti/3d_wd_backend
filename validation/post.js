@@ -13,7 +13,7 @@ const {
   publishAt,
   refinePublishAt,
 } = require('./fields');
-const { toPostSlug } = require('../lib/slug');
+const { toSlug } = require('../lib/slug');
 
 const paragraphText = formattedText('Paragraph', 10000);
 
@@ -53,11 +53,11 @@ const postFields = {
 };
 
 // The web address the site owner may enter on create, put in slug form (lib/slug.js →
-// toPostSlug), so capitals and spaces become lowercase and hyphens, not a 400. Its length is
+// toSlug), so capitals and spaces become lowercase and hyphens, not a 400. Its length is
 // checked as typed, since slug form only ever shortens it. Blank is null: made from the header.
 const postSlug = optionalText('Web address', 60).transform((value, ctx) => {
   if (value === null) return null;
-  const slug = toPostSlug(value);
+  const slug = toSlug(value);
   if (slug) return slug;
   ctx.addIssue({ code: 'custom', message: 'Web address needs at least one letter or digit.' });
   return z.NEVER;

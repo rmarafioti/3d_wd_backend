@@ -43,11 +43,29 @@ enum GalleryStatus {
   @@map("gallery_status")
 }
 
+// Whether a staff profile is live on its client website.
+enum StaffProfileStatus {
+  draft
+  published
+
+  @@map("staff_profile_status")
+}
+
+// The shape every staff profile's main photo is cropped to on one website: square (1:1) or
+// portrait (4:5). Chosen when Staff Profiles is added, and never changed.
+enum ProfileFrame {
+  square
+  portrait
+
+  @@map("profile_frame")
+}
+
 // The abilities a website can have (CLAUDE.md → Features, Abilities). Every website has posts;
-// galleries are added by the site owner.
+// galleries and staff profiles are added by the site owner.
 enum AbilityKind {
   posts
   galleries
+  staffProfiles
 
   @@map("ability_kind")
 }
@@ -115,6 +133,7 @@ model Website {
   accountWebsites AccountWebsite[]
   posts           Post[]
   galleries       Gallery[]
+  staffProfiles   StaffProfile[]
   abilities       WebsiteAbility[]
   inquiries       WebsiteInquiry[]
 
@@ -255,10 +274,89 @@ model GalleryImage {
   @@map("gallery_image")
 }
 
+// One staff member of a client website: a team page lists the published ones in position order,
+// and each has its own page found by its slug. The slug is made once from the name and never
+// changes (lib/slug.js). The main photo's columns are all set or all null, and its crop matches
+// the Staff Profiles ability's frame.
+model StaffProfile {
+  id              String             @id @default(uuid(7))
+  websiteId       String             @map("website_id")
+  slug            String // unique within its website, deleted profiles included, set once
+  position        Int // the site owner's order on the team page; a new or restored profile goes last
+  name            String
+  bio             String?            @db.Text // line breaks kept
+  email           String? // shown publicly as a mailto: link
+  emailText       String?            @map("email_text") // the mailto: link's words; null shows "Contact me"
+  photoSrc        String?            @map("photo_src")
+  photoWidth      Int?               @map("photo_width")
+  photoHeight     Int?               @map("photo_height")
+  photoAltText    String?            @map("photo_alt_text")
+  photoCropX      Int?               @map("photo_crop_x") // the crop to the frame, in the photo's pixels
+  photoCropY      Int?               @map("photo_crop_y")
+  photoCropWidth  Int?               @map("photo_crop_width")
+  photoCropHeight Int?               @map("photo_crop_height")
+  status          StaffProfileStatus @default(published)
+  publishAt       DateTime?          @map("publish_at") // a draft's go-live date; the scheduled publish job flips it
+  publishedAt     DateTime?          @map("published_at") // when it last went from draft to published; null while a draft
+  deletedAt       DateTime?          @map("deleted_at") // gone from every route but Recently Deleted and its restore (30 days)
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  website   Website            @relation(fields: [websiteId], references: [id])
+  links     StaffProfileLink[]
+  portfolio PortfolioImage[]
+
+  @@unique([websiteId, slug]) // also the index on website_id
+  @@index([status, publishAt]) // the scheduled publish job: drafts whose publishAt has passed
+  @@index([websiteId, deletedAt]) // Recently Deleted: filtered and sorted by deletedAt
+  @@index([websiteId, position])
+  @@map("staff_profile")
+}
+
+// One of a staff profile's links (at most 4), shown in position order.
+model StaffProfileLink {
+  id             String @id @default(uuid(7))
+  staffProfileId String @map("staff_profile_id")
+  position       Int
+  text           String
+  url            String // https only
+
+  staffProfile StaffProfile @relation(fields: [staffProfileId], references: [id])
+
+  @@index([staffProfileId, position])
+  @@map("staff_profile_link")
+}
+
+// One image in a staff profile's portfolio, shown in position order: the same shape and crops as
+// a gallery image (GalleryImage), in its own table.
+model PortfolioImage {
+  id              String  @id @default(uuid(7))
+  staffProfileId  String  @map("staff_profile_id")
+  position        Int
+  src             String // Cloudinary secure_url in 3DWD's account, in the website's upload folder
+  width           Int
+  height          Int
+  altText         String  @map("alt_text")
+  caption         String?
+  thumbnailX      Int?    @map("thumbnail_x")
+  thumbnailY      Int?    @map("thumbnail_y")
+  thumbnailWidth  Int?    @map("thumbnail_width")
+  thumbnailHeight Int?    @map("thumbnail_height")
+  mobileX         Int?    @map("mobile_x")
+  mobileY         Int?    @map("mobile_y")
+  mobileWidth     Int?    @map("mobile_width")
+  mobileHeight    Int?    @map("mobile_height")
+
+  staffProfile StaffProfile @relation(fields: [staffProfileId], references: [id])
+
+  @@index([staffProfileId, position])
+  @@map("portfolio_image")
+}
+
 // One of a website's abilities. One row per website and kind, reused when a removed ability is
 // added again. turnedOn is the site owner's On/Off switch: off hides that ability's content from
-// the public API. removedAt is set when the site owner removes it (galleries only; posts can't be
-// removed), and null while the website has it.
+// the public API. removedAt is set when the site owner removes it (posts can't be removed), and
+// null while the website has it.
 model WebsiteAbility {
   id          String        @id @default(uuid(7))
   websiteId   String        @map("website_id")
@@ -267,7 +365,8 @@ model WebsiteAbility {
   turnedOn    Boolean       @default(true) @map("turned_on")
   requestNote String?       @map("request_note") @db.Text // the request form: where it goes
   requestedAt DateTime?     @map("requested_at")
-  placement   Placement? // posts only: where posts go; null until the request form is sent
+  placement   Placement? // posts and staff profiles: where they go; null until the request form is sent
+  frame       ProfileFrame? // staff profiles only: the main photo's shape, set on the first add
   removedAt   DateTime?     @map("removed_at")
   createdAt   DateTime      @default(now()) @map("created_at")
   updatedAt   DateTime      @updatedAt @map("updated_at")

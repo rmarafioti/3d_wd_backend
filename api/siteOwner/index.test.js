@@ -192,6 +192,7 @@ describe('GET /api/siteOwner/websites', () => {
               status: 'live',
               turnedOn: true,
               placement: 'live',
+              frame: null,
               requestNote: 'The News page',
               requestedAt: '2026-11-01T00:00:00.000Z',
               createdAt: postsAbility.createdAt.toISOString(),
@@ -203,6 +204,7 @@ describe('GET /api/siteOwner/websites', () => {
               status: 'added',
               turnedOn: true,
               placement: null,
+              frame: null,
               requestNote: null,
               requestedAt: null,
               createdAt: galleriesAbility.createdAt.toISOString(),
@@ -253,6 +255,7 @@ describe('GET /api/siteOwner/websites', () => {
               createdAt: olderGallery.createdAt.toISOString(),
             },
           ],
+          staffProfiles: [],
         },
         {
           id: beta.id,
@@ -262,6 +265,7 @@ describe('GET /api/siteOwner/websites', () => {
           abilities: [],
           posts: [],
           galleries: [],
+          staffProfiles: [],
         },
       ],
     });
@@ -1375,6 +1379,52 @@ describe('POST /api/siteOwner/posts/:id/restore', () => {
 });
 
 describe('POST /api/siteOwner/uploads/sign', () => {
+  it('signs the subfolder for what the images are for', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const folderFor = async (body) => {
+      const res = await as(owner, 'post', '/api/siteOwner/uploads/sign').send({
+        websiteId: website.id,
+        ...body,
+      });
+      assert.equal(res.status, 200);
+      return res.body.data.fields.folder;
+    };
+    const root = `3dwd-test/${website.mediaFolder}`;
+
+    assert.equal(await folderFor({ kind: 'post' }), `${root}/posts`);
+    assert.equal(
+      await folderFor({ kind: 'staffProfile', galleryName: 'Ignored' }),
+      `${root}/staff`,
+    );
+    assert.equal(
+      await folderFor({ kind: 'gallery', galleryName: 'Our Interior' }),
+      `${root}/galleries/our-interior`,
+    );
+    assert.equal(await folderFor({}), root);
+  });
+
+  it('returns 400 for an unknown kind, and for a gallery without its name', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const send = (body) =>
+      as(owner, 'post', '/api/siteOwner/uploads/sign').send({ websiteId: website.id, ...body });
+
+    const unknown = await send({ kind: 'video' });
+    const noName = await send({ kind: 'gallery', galleryName: ' ' });
+
+    assert.deepEqual(unknown.body, {
+      error: {
+        message: 'Please fix the highlighted fields.',
+        fields: { kind: 'Choose post, gallery or staff profile.' },
+      },
+    });
+    assert.deepEqual(noName.body, {
+      error: {
+        message: 'Please fix the highlighted fields.',
+        fields: { galleryName: 'Gallery name is required.' },
+      },
+    });
+  });
+
   it('returns 429 for the eleventh sign from one account within 15 minutes, per account', async () => {
     const { owner, website } = await createOwnerWithWebsite();
     const other = await createOwnerWithWebsite();

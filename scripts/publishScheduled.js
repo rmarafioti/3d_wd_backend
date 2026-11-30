@@ -19,8 +19,11 @@ async function main() {
   const publishScheduled = require('../services/publishScheduled');
 
   try {
-    const { posts, galleries } = await publishScheduled();
-    console.log(`Scheduled publish: published ${posts} posts, ${galleries} galleries.`);
+    const { posts, galleries, staffProfiles } = await publishScheduled();
+    console.log(
+      `Scheduled publish: published ${posts} posts, ${galleries} galleries, ` +
+        `${staffProfiles} staff profiles.`,
+    );
   } catch (err) {
     console.error(describeError(err));
     reportError(err);
