@@ -167,15 +167,28 @@ The contact form sends through the CMS (`docs/endpoints.md` → API Contract, A 
 2. **[Rich]** On the client website's Vercel project, set `HEADLESS_CMS_API_URL=https://api.3dwebdev.com`, `HEADLESS_CMS_API_KEY` and `HEADLESS_CMS_WEBHOOK_SECRET`, for Production only.
 3. **[Rich]** Confirm the website's `media_folder` from the API's Render Shell (`psql "$DATABASE_URL" -c "SELECT media_folder FROM website"`): it follows the rule in `docs/setup.md` → media_folder, but a clash adds `-2`.
 4. Path B, steps 1 to 6. Its one client session (step 4) also wires the site to the CMS.
-5. **[Rich]** Redeploy the client website, then run Tests A–C (`docs/client-website-test.md`) against production.
+5. **[Rich]** Check the website in production:
+   1. In the client's Vercel project → Deployments, the latest production deployment was made after step 2's env vars were set (if not, Redeploy it).
+   2. In Terminal, `curl -i -X POST https://<website>/api/revalidate -H 'Authorization: Bearer wrong'`. You should see `401`: the route is there and refuses a wrong secret.
+   3. Send the website's contact form. The email reaches the site owners, with Reply going to the address you entered.
+   4. Once the owner writes their first post (step 7), it shows on the website after one refresh.
 6. **[Rich]** Add the website's home page to the uptime monitor (Alerts), so Rich hears when it is down.
 7. **[Rich]** The site owner signs in with their Google account and writes their first post.
 
 ### Path B: give a client repo `client-kit`
 
-1. **[Rich]** Install the `3dwd-sync` GitHub App on the repo: GitHub → Settings → Developer settings → GitHub Apps → `3dwd-sync` → Install App → the repo's owner → Only select repositories, add the repo, Save. The repo is now listed under the installation's selected repositories.
+1. **[Rich]** Install the `3dwd-sync` GitHub App on the repo, so `client-kit`'s Sync can open PRs there:
+   1. On GitHub, click your profile picture → Settings → Developer settings (at the bottom of the left menu).
+   2. Click **GitHub Apps** (not Personal access tokens).
+   3. Click Edit next to `3dwd-sync`, then Install App in the left menu.
+   4. Click the gear next to `rmarafioti`.
+   5. Under Repository access, keep Only select repositories, click Select repositories and add the repo.
+   6. Click Save. You should see the repo listed beside the other client repos.
+
+   The fine-grained token `claude-code-3dwd` is Claude's `gh` token and has nothing to do with the sync: onboarding never changes it. A repo the app isn't installed on fails its Sync job with a 404 on `/installation`.
+
 2. **[Backend session]** "Add `<owner>/<repo>` to client-kit, per `docs/deploy.md` → Onboarding, path B step 2." On a branch in `client-kit`, add the repo to `clients.json` with `autoMerge: false`, and open the PR.
-3. **[Rich]** Merge that PR. Then in `client-kit`, Actions → Sync → Run workflow, untick dry run, Run. The run opens a sync PR in the client repo adding `docs/cms/`; merge it by hand (its CI doesn't exist yet, so there is no check to wait for). A repo made from the template already has the current `docs/cms/`, so the run skips it and opens nothing.
+3. **[Rich]** Merge that PR. Then in `client-kit`, Actions → Sync → Run workflow, untick dry run, Run. The run opens a sync PR in the client repo adding `docs/cms/`; merge it by hand (its CI doesn't exist yet, so there is no check to wait for). A repo with its own Prettier check in CI fails `check` on this first PR, since `docs/cms/` isn't in its `.prettierignore` until step 4: merge it anyway. A repo made from the template already has the current `docs/cms/`, so the run skips it and opens nothing.
 4. **[Client session]** "Move this repo to client-kit, per the backend's `docs/deploy.md` → Onboarding, path B step 4." For a new client, add: "It's a new client; its `media_folder` is `<folder>`." One session does everything the client repo needs, from an up-to-date `main`, on a branch. A repo made from the template (path A step 0) already has the CI, `.prettierignore`, the `CLAUDE.md` imports and the CMS placeholders: its session fills every `FILL:` marker (`CLAUDE.md`, `docs/site.md`, the `remotePatterns` folders in `next.config`, the `package.json` name), deletes the scaffold elements the site won't use, and builds the abilities the site uses from their docs in `docs/cms/`. A repo that didn't start from it gets the list below:
    - For a new client only: in `next.config`, the `remotePatterns` entries allow its own folder, `3dwd/<media_folder>` (`docs/setup.md` → Client websites).
    - `docs/site.md`: the site's name, pages, design, quirks, `media_folder`, static folder, and which ability docs in `docs/cms/` it reads. An old `docs/client-website.md` gives up its site-specific parts to it and is deleted.
