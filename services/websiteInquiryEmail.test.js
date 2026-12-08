@@ -1,5 +1,5 @@
-// Tests for services/websiteInquiryEmail.js: the email to a website's active site owners with the
-// photos attached, nothing sent without a site owner or a key, and failures logged by id only.
+// Tests for services/websiteInquiryEmail.js: the email to a website's site owners, photos attached,
+// its escaped HTML, nothing sent without an owner or a key, failures logged by id only.
 require('../testing/setup');
 const { describe, it, beforeEach, afterEach, after, mock } = require('node:test');
 const assert = require('node:assert/strict');
@@ -71,30 +71,35 @@ describe('sendWebsiteInquiryEmail', () => {
 
     await sendWebsiteInquiryEmail(inquiry.id, [PHOTO]);
 
-    assert.deepEqual(sentBodies(), [
-      {
-        from: '3D Web Dev <notifications@3dwebdev.com>',
-        to: ['owner@example.com'],
-        reply_to: 'sam@example.com',
-        subject: 'New message from Good Boys: Sam Rivera',
-        text: [
-          'Name: Sam Rivera',
-          'Email: sam@example.com',
-          'Phone: 555-0100',
-          "Dog's name: Stevie",
-          '',
-          'Message:',
-          'Can I book a bath?',
-          'Thanks.',
-          '',
-          'Photos attached: 1',
-          '',
-          'Reply to this email to answer Sam Rivera.',
-          '',
-        ].join('\n'),
-        attachments: [PHOTO],
-      },
-    ]);
+    const [{ html, ...body }] = sentBodies();
+    assert.equal(typeof html, 'string');
+    assert.deepEqual(
+      [body],
+      [
+        {
+          from: '3D Web Dev <notifications@3dwebdev.com>',
+          to: ['owner@example.com'],
+          reply_to: 'sam@example.com',
+          subject: 'New message for Good Boys from Sam Rivera',
+          text: [
+            'Name: Sam Rivera',
+            'Email: sam@example.com',
+            'Phone: 555-0100',
+            "Dog's name: Stevie",
+            '',
+            'Message:',
+            'Can I book a bath?',
+            'Thanks.',
+            '',
+            'Photos attached: 1',
+            '',
+            'Reply to this email to answer Sam Rivera.',
+            '',
+          ].join('\n'),
+          attachments: [PHOTO],
+        },
+      ],
+    );
   });
 
   it('leaves out the message, photos and attachments when the form sent none', async () => {
@@ -115,6 +120,84 @@ describe('sendWebsiteInquiryEmail', () => {
       ].join('\n'),
     );
     assert.equal('attachments' in body, false);
+  });
+
+  it('sends an HTML version with the details in the order sent, the message and the photo count', async () => {
+    const website = await createOwnedWebsite();
+    const inquiry = await createInquiry(website, {
+      extras: [
+        { label: 'Phone', value: '555-0100' },
+        { label: "Dog's name", value: 'Stevie' },
+      ],
+      imageCount: 2,
+    });
+
+    await sendWebsiteInquiryEmail(inquiry.id, []);
+
+    const [{ html }] = sentBodies();
+    const order = [
+      'New message for Good Boys',
+      '>Name<',
+      '>Sam Rivera<',
+      '>Email<',
+      '>sam@example.com<',
+      '>Phone<',
+      '>555-0100<',
+      '>Dog&#39;s name<',
+      '>Stevie<',
+      '>Message<',
+      'Can I book a bath?<br>Thanks.',
+      'Photos attached: 2',
+      'Reply to this email to answer Sam Rivera.',
+    ].map((part) => html.indexOf(part));
+    assert.equal(order.includes(-1), false);
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b),
+    );
+  });
+
+  it('puts no link in the HTML, since the site owner answers with Reply', async () => {
+    const website = await createOwnedWebsite();
+    const inquiry = await createInquiry(website, {
+      extras: [{ label: 'Website', value: 'https://example.com' }],
+    });
+
+    await sendWebsiteInquiryEmail(inquiry.id, []);
+
+    const [{ html }] = sentBodies();
+    assert.equal(/<a[\s>]/i.test(html), false);
+  });
+
+  it('leaves the message and the photo count out of the HTML when the form sent none', async () => {
+    const website = await createOwnedWebsite();
+    const inquiry = await createInquiry(website, { message: null });
+
+    await sendWebsiteInquiryEmail(inquiry.id, []);
+
+    const [{ html }] = sentBodies();
+    assert.equal(html.includes('>Message<'), false);
+    assert.equal(html.includes('Photos attached'), false);
+  });
+
+  it('escapes every value the visitor sent in the HTML', async () => {
+    const website = await createOwnedWebsite();
+    const inquiry = await createInquiry(website, {
+      name: '<script>alert(1)</script>',
+      message: 'Tom & "Jerry" <b>',
+      extras: [{ label: '<i>Breed</i>', value: '<img src=x onerror=alert(1)>' }],
+    });
+
+    await sendWebsiteInquiryEmail(inquiry.id, []);
+
+    const [{ html }] = sentBodies();
+    assert.equal(html.includes('<script>'), false);
+    assert.equal(html.includes('<img'), false);
+    assert.equal(html.includes('<i>'), false);
+    assert.equal(html.includes('<b>'), false);
+    assert.equal(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), true);
+    assert.equal(html.includes('Tom &amp; &quot;Jerry&quot; &lt;b&gt;'), true);
+    assert.equal(html.includes('&lt;i&gt;Breed&lt;/i&gt;'), true);
   });
 
   it("sends only to this website's active site owners, never an admin or another website's owner", async () => {
@@ -162,7 +245,7 @@ describe('sendWebsiteInquiryEmail', () => {
 
     assert.equal(
       sentBodies()[0].subject,
-      'New message from Good Boys: Sam Bcc: someone@example.com',
+      'New message for Good Boys from Sam Bcc: someone@example.com',
     );
   });
 
