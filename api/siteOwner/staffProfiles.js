@@ -27,10 +27,12 @@ const {
   toPhotoColumns,
   toPhoto,
   toStaffProfileSummary,
+  staffProfileCrops,
 } = require('../../lib/staffProfiles');
 const { AUDIT_ACTIONS, recordAuditEvent, recordContentEvent } = require('../../lib/audit');
 const { toStatusData } = require('../../lib/status');
 const revalidate = require('../../services/revalidate');
+const createCrops = require('../../services/createCrops');
 
 const router = express.Router();
 
@@ -208,9 +210,13 @@ router.post('/', async (req, res) => {
   const website = await findWebsiteForCreate(req, input.websiteId, [input]);
   const [profile] = await retryOnClash(() => createStaffProfiles(req, website.id, [input]));
 
-  res.status(201).json({ data: toStaffProfile(profile) });
-  // After commit and after responding; never awaited, never throws (services/revalidate.js).
-  revalidate(website.id, { staffProfileId: profile.id });
+  const data = toStaffProfile(profile);
+  res.status(201).json({ data });
+  // After commit and after responding; never awaited, never throws. The crops are made first, so
+  // the revalidated page's first visitor finds them (services/createCrops.js).
+  createCrops(website.id, staffProfileCrops(data)).then(() =>
+    revalidate(website.id, { staffProfileId: profile.id }),
+  );
 });
 
 // POST /api/siteOwner/staffProfiles/batch — Create Staff Profiles: its first 1 to 5 members in
@@ -226,9 +232,13 @@ router.post('/batch', async (req, res) => {
   const withStatus = profiles.map((profile) => ({ ...profile, status, publishAt }));
   const created = await retryOnClash(() => createStaffProfiles(req, website.id, withStatus));
 
-  res.status(201).json({ data: created.map(toStaffProfile) });
-  // The team page gains several profiles at once, so the ability's pages are revalidated.
-  revalidate(website.id, { ability: 'staffProfiles' });
+  const data = created.map(toStaffProfile);
+  res.status(201).json({ data });
+  // The team page gains several profiles at once, so the ability's pages are revalidated, once
+  // every profile's crops are made.
+  createCrops(website.id, data.flatMap(staffProfileCrops)).then(() =>
+    revalidate(website.id, { ability: 'staffProfiles' }),
+  );
 });
 
 // PATCH /api/siteOwner/staffProfiles/order — the team page's order: the website's profiles, every
@@ -321,8 +331,12 @@ router.patch('/:id', async (req, res) => {
     return tx.staffProfile.findUnique({ where: { id: profile.id }, select: STAFF_PROFILE_SELECT });
   });
 
-  res.json({ data: toStaffProfile(updated) });
-  revalidate(profile.websiteId, { staffProfileId: profile.id });
+  const data = toStaffProfile(updated);
+  res.json({ data });
+  // Every crop is sent, changed or not: Cloudinary skips one it already has.
+  createCrops(profile.websiteId, staffProfileCrops(data)).then(() =>
+    revalidate(profile.websiteId, { staffProfileId: profile.id }),
+  );
 });
 
 // PATCH /api/siteOwner/staffProfiles/:id/status — set a profile to draft or published. A draft

@@ -68,7 +68,7 @@ Every read/write route derives the account from the session (`req.user`), never 
 ## Anti-Patterns to Avoid
 
 **Never log the API key, webhook secret, session token, Cloudinary API secret, R2 secret or Resend key:**
-The plaintext key/secret must only ever appear in the single creation response body (`credentials`) — never logged, never returned by any other endpoint, never stored anywhere but as the hash / encrypted value. Never log request headers on the revalidation call or the public endpoint. `CLOUDINARY_API_SECRET` lives only in the environment: it is read where uploads are signed and where the cleanup runs, and is never logged or returned. `R2_SECRET_ACCESS_KEY` is used only in `lib/r2.js` (`lib/sentry.js` reads it only to redact it), and the database URL never goes into a backup error. The backup private key is never in the environment or the repo: it lives only in 1Password and is used only by `npm run backup:restore`. `RESEND_API_KEY` is used only in `lib/resend.js` (`lib/config.js` checks its prefix and `lib/sentry.js` redacts it). A request email's failure is logged with the website id only, never an email address or the note, and an inquiry email's (either kind) with the inquiry id only, never an address, a name, the message or a photo. Sentry events go through `lib/sentry.js`, whose scrub keeps only the request's method and path and redacts every secret's value and any database URL; never send Sentry headers, cookies, bodies or a secret any other way (`Sentry.setUser`, extra data, breadcrumbs).
+The plaintext key/secret must only ever appear in the single creation response body (`credentials`) — never logged, never returned by any other endpoint, never stored anywhere but as the hash / encrypted value. Never log request headers on the revalidation call or the public endpoint. `CLOUDINARY_API_SECRET` lives only in the environment: it is read where uploads and crop requests are signed and where the cleanup runs, and is never logged or returned. `R2_SECRET_ACCESS_KEY` is used only in `lib/r2.js` (`lib/sentry.js` reads it only to redact it), and the database URL never goes into a backup error. The backup private key is never in the environment or the repo: it lives only in 1Password and is used only by `npm run backup:restore`. `RESEND_API_KEY` is used only in `lib/resend.js` (`lib/config.js` checks its prefix and `lib/sentry.js` redacts it). A request email's failure is logged with the website id only, never an email address or the note, and an inquiry email's (either kind) with the inquiry id only, never an address, a name, the message or a photo. Sentry events go through `lib/sentry.js`, whose scrub keeps only the request's method and path and redacts every secret's value and any database URL; never send Sentry headers, cookies, bodies or a secret any other way (`Sentry.setUser`, extra data, breadcrumbs).
 
 **Never log or report an error's message where it can carry user data:**
 A Prisma error's message can quote the query's values (an email address, post content), so an unexpected error is logged with `describeError` and reaches Sentry with its value replaced (`lib/errorLog.js`): its name, code and stack frames, which are enough to debug from.
@@ -82,8 +82,8 @@ The JWT appears only in the `Set-Cookie` header — never anywhere in a JSON bod
 **CORS origin must never be a wildcard when credentials are enabled:**
 Cookies silently fail to be accepted. The exact origin comes from `CORS_ORIGIN`.
 
-**Never let revalidation or an email affect the user's request:**
-Revalidation, the admin's request email and the inquiry emails (the landing page's and a website's) run after the transaction commits, are not awaited before responding, and can never throw into the route. A client website or Resend being down must never stop a site owner saving a post or a request message, or an inquiry being saved. A website's contact photos live only in memory, from the request to its email.
+**Never let revalidation, making crops or an email affect the user's request:**
+Making a saved gallery's or staff profile's crops, revalidation, the admin's request email and the inquiry emails (the landing page's and a website's) run after the transaction commits, are not awaited before responding, and can never throw into the route. A client website, Cloudinary or Resend being down must never stop a site owner saving a post or a request message, or an inquiry being saved. A website's contact photos live only in memory, from the request to its email.
 
 **Never put secrets or content in the audit log:**
 An `audit_event` row's `metadata` holds ids and short facts only: never a key, secret, token, Google credential, header or post content. A failed login's reason is logged but never returned; login always answers with the single 401.
@@ -299,11 +299,14 @@ root
 │   ├── requestEmail.js       *fire-and-forget email to the admin on a request message (Resend)
 │   ├── inquiryEmail.js       *fire-and-forget inquiry email to the admin and confirmation to the sender (Resend)
 │   ├── websiteInquiryEmail.js *fire-and-forget email of a website's contact message, photos attached, to its site owners (Resend)
+│   ├── createCrops.js        *fire-and-forget: makes a saved gallery's or staff profile's crops in Cloudinary, before revalidation
+│   ├── createStoredCrops.js  *every stored crop, for npm run crops:create
 │   ├── sweepUploads.js       *upload cleanup: unused uploads over 24h old, deleted posts', galleries' and staff profiles' images after 30 days
 │   ├── publishScheduled.js   *scheduled publish: drafts whose go-live date has passed become published, then revalidated
 │   └── backupDatabase.js     *pg_dump, encrypted with the backup public key, uploaded to R2
 ├── scripts/
 │   ├── sweepUploads.js       *entry point for npm run sweep:uploads (daily Render cron job)
+│   ├── createCrops.js        *entry point for npm run crops:create (by hand): every stored crop made once
 │   ├── publishScheduled.js   *entry point for npm run publish:scheduled (Render cron job every 15 minutes)
 │   ├── backupDatabase.js     *entry point for npm run backup:database (nightly Render cron job)
 │   ├── generateBackupKeys.js *npm run backup:keygen: the backup key pair, written outside the repo
@@ -337,7 +340,7 @@ root
 ├── lib/                      *shared utilities
 │   ├── abilities.js          *Ability shape (status apart from placement), owned-ability lookup, each kind's items and placement, its audit event
 │   ├── audit.js              *audit_event writer, a post's or gallery's event, and action names
-│   ├── cloudinary.js         *upload signature, image src folder check, cropped URLs, Admin API list/delete
+│   ├── cloudinary.js         *upload signature, image src folder check, cropped URLs and making them, Admin API list/delete
 │   ├── config.js             *startup config check: required env vars, secret strength
 │   ├── crypto.js             *key/secret generation, hash, encrypt/decrypt, backup encryption
 │   ├── deleted.js            *Recently Deleted: one list across types, newest deletion first, paged; the bulk runner
@@ -415,7 +418,7 @@ root
 └── index.js                  *entry point: loads .env, checks config, starts app.js
 ```
 
-## Current progress (as of 2026-12-08)
+## Current progress (as of 2026-12-12)
 
 - **Now:**
   - **Live since 2026-10-28:** the API at `https://api.3dwebdev.com` (Render: the API, Postgres 17, the nightly encrypted backup to R2 and the daily upload sweep) and the frontend at `https://3dwebdev.com` (Vercel Pro). Stevie The Dog is the first client website. Features 1 to 20, issue #71 (placement apart from status) and #122 (the contact form) are live in both repos, the latest release `release-2026-11-30`.
@@ -441,6 +444,7 @@ root
   - **Issue #126 done** (frontend issue #113, `frontend_scaffold` #28): a client website's own contact form sends through `POST /api/public/contact` with its API key, in place of EmailJS; the message is saved (`website_inquiry`) and emailed to its site owners with up to 3 photos attached, never stored. Not an ability: wired at onboarding. The scaffold sends through it, and `client-kit`'s `contact.md` (#10) is synced to every client repo. Additive; one migration (`add_website_inquiry`). Released as `release-2026-11-26`.
   - **Issue #137 done** (frontend issue #115, `client-kit` `feat/staff-profiles`): Staff Profiles, Feature 20, and uploads sorted into a subfolder per ability in each website's folder. Additive; three migrations. Released as `release-2026-11-30`.
   - **Styled website inquiry email done** (`feat/styled-inquiry-email`, no issue; `client-kit` `docs/styled-inquiry-email`): the email of a website's contact message gains an HTML version beside the plain text, styled like the landing page, with no links; the subject is now `New message for <website> from <name>`. Not released yet.
+  - **Issue #145 done** (frontend issue #130, PR #131): crops are made at save. A gallery or staff profile create or edit asks Cloudinary to make every crop (`explicit` with `eager`) before the website is revalidated, so a client website's first visitor no longer waits for large crops (Legacy Tattoo's portfolio thumbnails broke on the first visit); the frontend now uploads every image as a JPEG except a PNG with transparency. `npm run crops:create` makes every stored crop once. No migration; not released yet.
   - **Client CI:** `client-kit` #12 and `frontend_scaffold` #32 (`chore/ci-format-build`, merged) make a client repo's CI `check` job run lint, the Prettier check, tests and the build, as legacyTattoo#20 asked.
   - **Clients:** Estudio Castelo and Good Boys Dog Grooming are onboarded in production; Stevie The Dog stays the pilot. Rich's personal site (`rmarafioti/personal-website`, made from the template) is onboarded in production by path A, its posts rendering from the CMS; it is a `client-kit` sync client with auto-merge and the blog's pilot, with a Buttondown newsletter signup (free plan, each new post sent by hand; `frontend_scaffold` #25). It has no contact form yet (Next 3). Pet Bodega (`rmarafioti/pet_bodega`) is a `client-kit` sync client with auto-merge (`client-kit` #16, #17; unproven until its first sync PR after a `docs/cms/` change merges itself), and its Contact Us and Book grooming forms send through the CMS, tested from local dev against production on 2026-12-08 with Rich's test site owner `rich@richmarafioti.com` (Next 1). Legacy Tattoo (`rmarafioti/legacyTattoo`) is a `client-kit` sync client with auto-merge (`client-kit` #13, #14), onboarded by path A steps 1 to 3 with its wiring green and no posts yet; its steps 5, 6 and 7 wait until the owner posts.
   - **The master doc** is now the Value Proposition (v2: results first, the leaving policy, vendor prices; v1 deleted), the Pitch (client-facing copy for the landing page and brochure, with a copy editor), How It's Built and a Glossary; Build vs Buy and the Client Portal tabs are gone.
@@ -456,6 +460,7 @@ root
   9. #98 is released and `/doc-sync` ran on 2026-11-06 (Rich): send a first site-wide update in production and check it reaches each site owner's Inbox.
   10. #100 is released (`release-2026-11-09`), so a backend PR can now remove `GET /api/siteOwner/posts/deleted`, `DeletedPostSummary` and `POST /api/siteOwner/posts/:id/restore`, which the new frontend no longer calls.
   11. Launch step 30: reassess staging once onboarding runs smoothly, by writing its replacement flow first (issue #77 item 8).
+  12. #145: Rich merges both PRs, releases (`npm run release`), then in production: adds a gallery with crops from the live portal and checks its first visit shows every thumbnail, runs `npm run crops:create` from the API's Render Shell, and runs the read-only PNG audit script Claude gives him there, for Claude's recommendation on the existing large PNGs (Legacy's portfolios, Estudio Castelo's galleries).
 - **Production database baseline** (2026-10-28):
   - the admin
   - Stevie The Dog's site owner `steviethedogchi@gmail.com`, linked to the active Stevie The Dog website (`media_folder` `steviethedog`)
@@ -486,11 +491,11 @@ root
 
 One entry per merged piece of work, newest first, in one or two sentences: the PR holds the decisions and why. Only the last five stay here; when one drops out, move it to the top of `docs/history.md` → Progress. Add an entry on every branch, and update Now, Next, the baseline and Pending notes to match (Workflow Checklist → Step rhythm).
 
+- **2026-12-12** `fix/first-visit-crops` (issue #145; frontend issue #130): every gallery, portfolio and staff photo crop is made in Cloudinary when the gallery or staff profile is created or edited, through the Upload API's `explicit` method with the same transformation string its URL carries (`cropTransformation`), before the website is revalidated; a failure is logged and reported, and revalidation still runs. `npm run crops:create` makes every stored crop once; upload step 1 now says a png goes up as jpg unless it has transparency. 950 tests.
 - **2026-12-08** `feat/styled-inquiry-email` (no issue; `client-kit` `docs/styled-inquiry-email`): the website inquiry email gains an HTML version beside the plain text, styled like the landing page (near-black, gold labels, the text wordmark, the same in light and dark mode), its rows built from whatever the form sent, every value escaped and no links, since the site owner answers with Reply; the subject is now `New message for <website> from <name>`. Also `cross-spawn` updated past a critical advisory, and `docs/deploy.md`'s onboarding steps made explicit. 937 tests.
 - **2026-11-29** `feat/staff-profiles` (issue #137; frontend issue #115, `client-kit` `feat/staff-profiles`): Staff Profiles, a third ability: a profile per staff member (name, bio, email with its own link words, a main photo cropped to the website's square or portrait frame, up to 4 links, a portfolio of up to 20 images), at most 15 per website in the owner's order, the first 1 to 5 saved in one all-or-nothing request, and read publicly as the team list and one profile by slug. Uploads are now signed into `posts/`, `staff/` and `galleries/<name>/` subfolders. Three migrations (`add_staff_profiles`, `add_staff_profiles_frame_check`, `add_staff_profile_email_text`); `client-kit` gains `staff-profiles.md`. 933 tests.
 - **2026-11-28** `chore/sync-checks` (no issue): `npm run check:sync` passes before every PR, comparing with the frontend's branch of the same name when there is one, and `npm run release` runs it on both repos' `main` and stops if anything differs; the Documentation Sync runs only from its reminder or when Rich asks. Also #126's release, `client-kit` #11 (the scaffold's sync PRs auto-merge) and Next 1 brought up to date. 866 tests.
 - **2026-11-26** `feat/contact-ability` (issue #126; frontend issue #113, `frontend_scaffold` #28, `client-kit` `feat/contact-ability`): a client website's server sends its contact form to a public `POST /api/public/contact` with its API key, in place of EmailJS; the message is saved with a `website_inquiry.received` audit event and emailed to the website's active site owners, Reply-To the visitor, with up to 3 photos (checked by their bytes, at most 1 MB) attached and never stored. A fixed core (name, email) plus a message, up to 10 extras and photos fits every client's own form; 20 an hour per website, outside the content limit; the route reads up to 5 MB once the key passes. One migration (`add_website_inquiry`). 863 tests.
-- **2026-11-24** `fix/sweep-2026-11-24` (issue #132, from the code sweep `9b0e55a..d807f62`, reminder #129): unexpected errors are logged and sent to Sentry by name, code and stack only (`lib/errorLog.js`), never the message, which can quote a query's values; the Anti-Patterns gain the rule. The thread and update checks move into `lib/`, `check:rules` fails on a comment line over 100 characters, the sweep skips moderate dev advisories, and the next sweep starts at `d807f62`. 833 tests.
 
 ## Features
 

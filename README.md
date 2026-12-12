@@ -85,6 +85,12 @@ Upload cleanup (deletes Cloudinary uploads more than 24 hours old that no kept p
 npm run sweep:uploads
 ```
 
+Make every stored gallery, portfolio and staff photo crop in Cloudinary (reads the database, never writes it; `docs/setup.md` → Gallery crops):
+
+```
+npm run crops:create
+```
+
 Scheduled publish (publishes the drafts whose go-live date has passed and revalidates their websites; production runs it every 15 minutes):
 
 ```

@@ -18,10 +18,11 @@ const { ownedWebsiteWhere, assertOwnImages, assertImagesInFolder } = require('..
 const { assertNameAvailable } = require('../../lib/galleryNames');
 const { retryOnClash } = require('../../lib/retry');
 const { findFreeGallerySlug } = require('../../lib/slug');
-const { CROP_SELECT, toCropColumns, toCrop } = require('../../lib/galleryImages');
+const { CROP_SELECT, toCropColumns, toCrop, imageCrops } = require('../../lib/galleryImages');
 const { AUDIT_ACTIONS, recordContentEvent } = require('../../lib/audit');
 const { toStatusData } = require('../../lib/status');
 const revalidate = require('../../services/revalidate');
+const createCrops = require('../../services/createCrops');
 const sendRequestEmail = require('../../services/requestEmail');
 
 const router = express.Router();
@@ -178,9 +179,13 @@ router.post('/', async (req, res) => {
   // Two creates on one website at the same moment clash, whatever their names.
   const gallery = await retryOnClash(() => createGallery(req, website, input));
 
-  res.status(201).json({ data: toGallery(gallery) });
-  // After commit and after responding; never awaited, never throws (services/revalidate.js).
-  revalidate(website.id, { galleryId: gallery.id });
+  const data = toGallery(gallery);
+  res.status(201).json({ data });
+  // After commit and after responding; never awaited, never throws. The crops are made first, so
+  // the revalidated page's first visitor finds them (services/createCrops.js).
+  createCrops(website.id, imageCrops(data.images)).then(() =>
+    revalidate(website.id, { galleryId: gallery.id }),
+  );
 });
 
 // GET /api/siteOwner/galleries/:id — one gallery with its images.
@@ -232,8 +237,12 @@ router.patch('/:id', async (req, res) => {
     return tx.gallery.findUnique({ where: { id: gallery.id }, select: GALLERY_SELECT });
   });
 
-  res.json({ data: toGallery(updated) });
-  revalidate(gallery.websiteId, { galleryId: gallery.id });
+  const data = toGallery(updated);
+  res.json({ data });
+  // Every crop is sent, changed or not: Cloudinary skips one it already has.
+  createCrops(gallery.websiteId, imageCrops(data.images)).then(() =>
+    revalidate(gallery.websiteId, { galleryId: gallery.id }),
+  );
 });
 
 // PATCH /api/siteOwner/galleries/:id/status — set a gallery to draft or published. A draft is
