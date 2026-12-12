@@ -1,5 +1,5 @@
-// Makes gallery, portfolio and staff photo crops in Cloudinary as they are saved, before the website
-// is revalidated, so a client website's first visitor finds them made. It never rejects.
+// Makes gallery, portfolio and staff photo crops in Cloudinary as they are saved, before the
+// website is revalidated, so a client website's first visitor finds them made. Never rejects.
 const { createDerived, cropTransformation, publicIdFromSrc } = require('../lib/cloudinary');
 const { reportWarning } = require('../lib/sentry');
 
