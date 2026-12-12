@@ -20,6 +20,7 @@ const {
   assertNoSecrets,
   auditEvents,
   mockFetch,
+  fetchCalls,
   waitFor,
 } = require('../../testing/helpers');
 
@@ -89,11 +90,22 @@ function galleryEvent(owner, action, galleryId, websiteId) {
   };
 }
 
-// Waits for the fire-and-forget revalidation call and returns the body it sent.
+// Waits for the fire-and-forget revalidation call and returns the body it sent. Calls to make
+// crops come before it (cropRequests).
 async function revalidationBody() {
-  await waitFor(() => assert.equal(fetchMock.mock.callCount(), 1));
-  const [, options] = fetchMock.mock.calls[0].arguments;
+  await waitFor(() => assert.equal(fetchCalls(fetchMock, '/api/revalidate').length, 1));
+  const [{ options }] = fetchCalls(fetchMock, '/api/revalidate');
   return JSON.parse(options.body);
+}
+
+// Once the website is revalidated: each call made to Cloudinary's explicit method, as its form
+// fields, every one of them before the revalidation call.
+async function cropRequests() {
+  await revalidationBody();
+  const [revalidation] = fetchCalls(fetchMock, '/api/revalidate');
+  const explicit = fetchCalls(fetchMock, '/image/explicit');
+  for (const call of explicit) assert.ok(call.index < revalidation.index);
+  return explicit.map((call) => Object.fromEntries(call.options.body));
 }
 
 // A stored gallery image row: no crops unless given.
@@ -310,6 +322,79 @@ describe('POST /api/siteOwner/galleries', () => {
       websiteId: website.id,
       galleryId: res.body.data.id,
     });
+  });
+
+  it('makes every crop in Cloudinary, the ones its public URLs carry, before revalidating', async () => {
+    const { owner, website } = await ownerWithGalleries();
+    const images = [
+      image(website, {
+        src: imageSrc(website, 'a'),
+        thumbnailCrop: { x: 200, y: 0, width: 800, height: 800 },
+        mobileCrop: { x: 400, y: 0, width: 400, height: 800 },
+      }),
+      image(website, {
+        src: imageSrc(website, 'b'),
+        thumbnailCrop: { x: 0, y: 0, width: 600, height: 600 },
+        mobileCrop: { x: 0, y: 0, width: 400, height: 800 },
+      }),
+    ];
+
+    const res = await as(owner, 'post', '/api/siteOwner/galleries').send(
+      newGallery(website, { images }),
+    );
+
+    assert.equal(res.status, 201);
+    const folder = `${process.env.CLOUDINARY_FOLDER}/${website.mediaFolder}`;
+    const requests = await cropRequests();
+    assert.deepEqual(
+      requests.map(({ public_id, type, eager }) => ({ public_id, type, eager })),
+      [
+        {
+          public_id: `${folder}/a`,
+          type: 'upload',
+          eager: 'c_crop,x_200,y_0,w_800,h_800|c_crop,x_400,y_0,w_400,h_800',
+        },
+        {
+          public_id: `${folder}/b`,
+          type: 'upload',
+          eager: 'c_crop,x_0,y_0,w_600,h_600|c_crop,x_0,y_0,w_400,h_800',
+        },
+      ],
+    );
+    assert.ok(requests.every((request) => request.signature && !request.eager_async));
+  });
+
+  it('makes no Cloudinary call for a gallery without crops', async () => {
+    const { owner, website } = await ownerWithGalleries();
+
+    await as(owner, 'post', '/api/siteOwner/galleries').send(newGallery(website));
+
+    assert.deepEqual(await cropRequests(), []);
+  });
+
+  it('still creates and revalidates when Cloudinary fails to make the crops', async (t) => {
+    const errors = t.mock.method(console, 'error', () => {});
+    mock.restoreAll();
+    fetchMock = mockFetch(mock, 500);
+    const { owner, website } = await ownerWithGalleries();
+    const cropped = image(website, { thumbnailCrop: { x: 0, y: 0, width: 600, height: 600 } });
+
+    const res = await as(owner, 'post', '/api/siteOwner/galleries').send(
+      newGallery(website, { images: [cropped] }),
+    );
+
+    assert.equal(res.status, 201);
+    assert.equal((await cropRequests()).length, 1);
+    const logged = errors.mock.calls.map((call) => call.arguments.join(' '));
+    assert.ok(
+      logged.includes(
+        `Creating crops failed for website ${website.id}: Error: Cloudinary explicit failed: HTTP 500`,
+      ),
+    );
+    for (const line of logged) {
+      assert.ok(!line.includes(process.env.CLOUDINARY_API_SECRET));
+      assert.ok(!line.includes('res.cloudinary.com'));
+    }
   });
 
   it("returns 404 for another owner's website or an inactive one", async () => {
@@ -641,6 +726,21 @@ describe('PATCH /api/siteOwner/galleries/:id', () => {
     assert.deepEqual(await revalidationBody(), { websiteId: website.id, galleryId: gallery.id });
   });
 
+  it('makes the edited crops in Cloudinary before revalidating', async () => {
+    const { owner, website } = await ownerWithGalleries();
+    const gallery = await createGallery(website);
+    const cropped = image(website, { thumbnailCrop: { x: 10, y: 20, width: 300, height: 300 } });
+
+    await as(owner, 'patch', `/api/siteOwner/galleries/${gallery.id}`).send(
+      editGallery(website, { images: [cropped] }),
+    );
+
+    assert.deepEqual(
+      (await cropRequests()).map((request) => request.eager),
+      ['c_crop,x_10,y_20,w_300,h_300'],
+    );
+  });
+
   it("returns 404 for another owner's gallery and changes nothing", async () => {
     const { owner } = await ownerWithGalleries();
     const { website: notMine } = await ownerWithGalleries();
@@ -683,6 +783,26 @@ describe('PATCH /api/siteOwner/galleries/:id/status', () => {
     });
 
     assert.deepEqual(await revalidationBody(), { websiteId: website.id, galleryId: gallery.id });
+  });
+
+  it('makes no Cloudinary call for a cropped gallery, whose crops were made at save', async () => {
+    const { owner, website } = await ownerWithGalleries();
+    const gallery = await createGallery(website, {
+      images: [
+        storedImage(website, {
+          thumbnailX: 0,
+          thumbnailY: 0,
+          thumbnailWidth: 600,
+          thumbnailHeight: 600,
+        }),
+      ],
+    });
+
+    await as(owner, 'patch', `/api/siteOwner/galleries/${gallery.id}/status`).send({
+      status: 'draft',
+    });
+
+    assert.deepEqual(await cropRequests(), []);
   });
 
   it('returns 400 on status when it is missing or not draft or published', async () => {

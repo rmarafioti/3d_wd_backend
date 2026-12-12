@@ -467,7 +467,7 @@ The account uses Cloudinary's fixed folder mode, where the signed `folder` is al
 Environment variables:
 
 - `CLOUDINARY_CLOUD_NAME` and `CLOUDINARY_API_KEY`: the account's cloud name and API key. Both are public: they appear in upload URLs and in the signature's `fields`.
-- `CLOUDINARY_API_SECRET`: signs uploads and authorizes the cleanup. It is a secret like `SECRET_ENCRYPTION_KEY`: never logged, never returned, kept only in `.env` and Render, and backed up.
+- `CLOUDINARY_API_SECRET`: signs uploads and the calls that make crops, and authorizes the cleanup. It is a secret like `SECRET_ENCRYPTION_KEY`: never logged, never returned, kept only in `.env` and Render, and backed up.
 - `CLOUDINARY_FOLDER`: the environment's root folder, `3dwd` in production and `3dwd-dev` locally. Production and local share the one Cloudinary account, separated by this root. Tests use a fixed value and never call Cloudinary.
 
 Every upload goes to `<CLOUDINARY_FOLDER>/<website.mediaFolder>/`. No folder is created by hand: Cloudinary creates each folder on the first upload into it. File names are Cloudinary's random public ids (letters, digits, `_` and `-`), and the `src` rule accepts only those, so the upload preset option "use filename" stays off. A stored `src` looks like `https://res.cloudinary.com/<cloud name>/image/upload/v1760000000/3dwd/steviethedog/abc123.jpg`, and the backend accepts an image `src` only in the post's website's folder.
@@ -507,7 +507,9 @@ A gallery image is uploaded once. Its thumbnail and mobile versions are not sepa
 https://res.cloudinary.com/<cloud name>/image/upload/c_crop,x_200,y_0,w_800,h_800/v1760000000/3dwd/steviethedog/abc123.jpg
 ```
 
-Cloudinary builds the cropped version the first time the URL is requested and caches it, so nothing extra is stored and a changed crop costs nothing. This needs Cloudinary's "strict transformations" setting off, which it is in 3DWD's account; turning it on would break every cropped URL. The crop is in the stored image's pixels, so the cropped version is exactly the crop's `width` × `height`, which is what the public API returns for `<Image>`. A cropped URL has one more path segment than a stored `src` (the crop, before the version), so a client website that shows gallery crops needs the two extra `remotePatterns` entries in Client websites, below.
+Nothing is uploaded for a crop, but Cloudinary has to make it, and a crop not yet made is made the first time its URL is requested: for a large image that can outlast a client website's image optimizer (Next gives up after 7 seconds) and show broken. So when a gallery or staff profile is created or edited, every crop it has is made then, before the website is revalidated (`services/createCrops.js`): one call per image to the Upload API's `explicit` method, with its crops as `eager` transformations, at most 4 at a time, answered once they exist (`lib/cloudinary.js` → `createDerived`). The eager transformation is the same string the URL carries (`cropTransformation`): Cloudinary treats any other spelling of a crop as a different image. A crop it already has isn't made again, so every crop is sent on every save. A failure is logged and reported, never thrown, and the save stands. This needs Cloudinary's "strict transformations" setting off, which it is in 3DWD's account; turning it on would break every cropped URL.
+
+`npm run crops:create` (`scripts/createCrops.js`, running `services/createStoredCrops.js`) makes every stored crop of every kept gallery and staff profile, drafts included, on active websites. It reads the database and never writes it, logs counts only, exits 1 if any image failed, and is safe to re-run. It is run by hand, from the API's Render Shell in production, for crops saved before crops were made at save. The crop is in the stored image's pixels, so the cropped version is exactly the crop's `width` × `height`, which is what the public API returns for `<Image>`. A cropped URL has one more path segment than a stored `src` (the crop, before the version), so a client website that shows gallery crops needs the two extra `remotePatterns` entries in Client websites, below.
 
 ### Staff profile photos
 
@@ -550,7 +552,7 @@ The `add_post_slug` migration gave every post that existed a slug by the same ru
 
 ### Upload cleanup
 
-The database is the record of which images are kept. Post, gallery and staff profile saves never call Cloudinary: an image removed in an edit, uploaded for a save that then failed, or on a deleted post, gallery or profile, is left for the cleanup.
+The database is the record of which images are kept. Post, gallery and staff profile saves never delete from Cloudinary (a gallery or staff profile save only makes its crops, Gallery crops): an image removed in an edit, uploaded for a save that then failed, or on a deleted post, gallery or profile, is left for the cleanup.
 
 `npm run sweep:uploads` (`scripts/sweepUploads.js`, running `services/sweepUploads.js`):
 

@@ -20,6 +20,7 @@ const {
   assertNoSecrets,
   auditEvents,
   mockFetch,
+  fetchCalls,
   waitFor,
 } = require('../../testing/helpers');
 
@@ -100,11 +101,22 @@ function profileEvent(owner, action, staffProfileId, websiteId) {
   };
 }
 
-// Waits for the fire-and-forget revalidation call and returns the body it sent.
+// Waits for the fire-and-forget revalidation call and returns the body it sent. Calls to make
+// crops come before it (cropRequests).
 async function revalidationBody() {
-  await waitFor(() => assert.equal(fetchMock.mock.callCount(), 1));
-  const [, options] = fetchMock.mock.calls[0].arguments;
+  await waitFor(() => assert.equal(fetchCalls(fetchMock, '/api/revalidate').length, 1));
+  const [{ options }] = fetchCalls(fetchMock, '/api/revalidate');
   return JSON.parse(options.body);
+}
+
+// Once the website is revalidated: each call made to Cloudinary's explicit method, as its form
+// fields, every one of them before the revalidation call.
+async function cropRequests() {
+  await revalidationBody();
+  const [revalidation] = fetchCalls(fetchMock, '/api/revalidate');
+  const explicit = fetchCalls(fetchMock, '/image/explicit');
+  for (const call of explicit) assert.ok(call.index < revalidation.index);
+  return explicit.map((call) => Object.fromEntries(call.options.body));
 }
 
 describe('site owner staff profile route guards', () => {
@@ -326,6 +338,33 @@ describe('POST /api/siteOwner/staffProfiles', () => {
       websiteId: website.id,
       staffProfileId: res.body.data.id,
     });
+  });
+
+  it("makes the photo's and the portfolio's crops in Cloudinary before revalidating", async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const cropped = image(website, {
+      thumbnailCrop: { x: 0, y: 0, width: 800, height: 800 },
+      mobileCrop: { x: 0, y: 0, width: 400, height: 800 },
+    });
+
+    await as(owner, 'post', '/api/siteOwner/staffProfiles').send({
+      websiteId: website.id,
+      name: 'Jess',
+      photo: photo(website),
+      portfolio: [cropped],
+    });
+
+    const folder = `${process.env.CLOUDINARY_FOLDER}/${website.mediaFolder}`;
+    assert.deepEqual(
+      (await cropRequests()).map(({ public_id, eager }) => ({ public_id, eager })),
+      [
+        { public_id: `${folder}/photo`, eager: 'c_crop,x_0,y_100,w_1000,h_1000' },
+        {
+          public_id: `${folder}/a`,
+          eager: 'c_crop,x_0,y_0,w_800,h_800|c_crop,x_0,y_0,w_400,h_800',
+        },
+      ],
+    );
   });
 
   it("returns 404 for another owner's website", async () => {
@@ -590,6 +629,20 @@ describe('PATCH /api/siteOwner/staffProfiles/:id', () => {
       websiteId: website.id,
       staffProfileId: profile.id,
     });
+  });
+
+  it("makes the edited photo's crop in Cloudinary before revalidating", async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const profile = await createStaffProfile(website);
+
+    await as(owner, 'patch', `/api/siteOwner/staffProfiles/${profile.id}`).send(
+      editProfile({ photo: photo(website, { crop: { x: 0, y: 0, width: 900, height: 900 } }) }),
+    );
+
+    assert.deepEqual(
+      (await cropRequests()).map((request) => request.eager),
+      ['c_crop,x_0,y_0,w_900,h_900'],
+    );
   });
 
   it("returns 404 for another owner's profile and changes nothing", async () => {
@@ -881,6 +934,24 @@ describe('POST /api/siteOwner/staffProfiles/batch', () => {
     );
     assert.deepEqual(await revalidationBody(), { websiteId: website.id, ability: 'staffProfiles' });
     await assertNoSecrets(res.body);
+  });
+
+  it("makes every profile's crops in Cloudinary before the one revalidation", async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+
+    await sendStaff(owner, website, {
+      profiles: [
+        { name: 'Jess', photo: photo(website, { src: imageSrc(website, 'jess') }) },
+        { name: 'Sam' },
+        { name: 'Ana', photo: photo(website, { src: imageSrc(website, 'ana') }) },
+      ],
+    });
+
+    const folder = `${process.env.CLOUDINARY_FOLDER}/${website.mediaFolder}`;
+    assert.deepEqual(
+      (await cropRequests()).map((request) => request.public_id),
+      [`${folder}/jess`, `${folder}/ana`],
+    );
   });
 
   it('gives every profile the one status and go-live date, and refuses a date on published', async () => {

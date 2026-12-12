@@ -283,15 +283,23 @@ function mockGoogle(tracker, { payload, error }) {
   });
 }
 
-// Replaces the global fetch, for every outbound call (revalidation, Resend, R2, Sentry). `outcome`
-// is a status code to respond with, an Error to reject with, or 'hang' for a call that never
-// settles. `tracker` as in mockGoogle.
+// Replaces the global fetch, for every outbound call (revalidation, crops, Resend, R2, Sentry).
+// `outcome` is a status code to respond with, an Error to reject with, or 'hang' for a call that
+// never settles. `tracker` as in mockGoogle.
 function mockFetch(tracker, outcome = 200) {
   return tracker.method(globalThis, 'fetch', async () => {
     if (outcome instanceof Error) throw outcome;
     if (outcome === 'hang') return new Promise(() => {});
     return new Response(null, { status: outcome });
   });
+}
+
+// The calls a fetch mock received to a URL ending in `pathEnd`, in order, each with its place among
+// all the calls (`index`), its URL and its options.
+function fetchCalls(fetchMock, pathEnd) {
+  return fetchMock.mock.calls
+    .map(({ arguments: [url, options] }, index) => ({ index, url: String(url), options }))
+    .filter((call) => call.url.endsWith(pathEnd));
 }
 
 // Polls until `check` stops throwing, for fire-and-forget work like revalidation.
@@ -332,5 +340,6 @@ module.exports = {
   createAuditEvent,
   mockGoogle,
   mockFetch,
+  fetchCalls,
   waitFor,
 };
