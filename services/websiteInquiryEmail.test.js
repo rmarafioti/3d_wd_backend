@@ -157,7 +157,7 @@ describe('sendWebsiteInquiryEmail', () => {
     );
   });
 
-  it('puts no link in the HTML, since the site owner answers with Reply', async () => {
+  it("links only the visitor's email, in the text's colour, so no mail app paints it blue", async () => {
     const website = await createOwnedWebsite();
     const inquiry = await createInquiry(website, {
       extras: [{ label: 'Website', value: 'https://example.com' }],
@@ -166,7 +166,24 @@ describe('sendWebsiteInquiryEmail', () => {
     await sendWebsiteInquiryEmail(inquiry.id, []);
 
     const [{ html }] = sentBodies();
-    assert.equal(/<a[\s>]/i.test(html), false);
+    assert.deepEqual(html.match(/<a [^>]*>/g), [
+      '<a href="mailto:sam@example.com" style="color:#d8d6e0;text-decoration:none;">',
+    ]);
+  });
+
+  it('shows the wordmark image, with its name as the alt text, and recolours links apps add', async () => {
+    const website = await createOwnedWebsite();
+    const inquiry = await createInquiry(website);
+
+    await sendWebsiteInquiryEmail(inquiry.id, []);
+
+    const [{ html }] = sentBodies();
+    assert.match(
+      html,
+      /<img src="https:\/\/api\.3dwebdev\.com\/email\/wordmark\.png"[^>]* alt="3D \| WD"/,
+    );
+    assert.match(html, /a\[x-apple-data-detectors\], u \+ #body a/);
+    assert.match(html, /<body id="body"/);
   });
 
   it('leaves the message and the photo count out of the HTML when the form sent none', async () => {
@@ -192,7 +209,7 @@ describe('sendWebsiteInquiryEmail', () => {
 
     const [{ html }] = sentBodies();
     assert.equal(html.includes('<script>'), false);
-    assert.equal(html.includes('<img'), false);
+    assert.equal(html.includes('<img src=x'), false);
     assert.equal(html.includes('<i>'), false);
     assert.equal(html.includes('<b>'), false);
     assert.equal(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), true);

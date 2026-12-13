@@ -978,8 +978,8 @@ It is safe to re-run or overlap: an item already published no longer matches. A 
 
 `services/inquiryEmail.js` exports `sendInquiryEmails(inquiryId)`, called by the contact form (`POST /api/contact`) once the inquiry is saved. It sends two emails through Resend (`lib/resend.js`, the same call as Request Emails: the key, the URL and the 5 second timeout live there only).
 
-- **To the administrator:** to every active admin account, from `3D Web Dev <notifications@3dwebdev.com>`, **Reply-To the sender's email**, so the administrator answers with Reply. Plain text: the subject `New inquiry: <business>` (line breaks replaced by spaces), then the name, business, email and the starting point as its sentence, the goal under "What they want their site to do:", and "Reply to this email to answer <name>.". Never an id or a link.
-- **Confirmation to the sender:** from the same address, with **no Reply-To**: `3dwebdev.com` receives no mail, and the text says so. It is fixed text that repeats nothing the sender typed (not even their name), so the form can't be used to send someone else a message:
+- **To the administrator:** to every active admin account, from `3D Web Dev <notifications@3dwebdev.com>`, **Reply-To the sender's email**, so the administrator answers with Reply. Plain text: the subject `New inquiry: <business>` (line breaks replaced by spaces), then the name, business, email and the starting point as its sentence, the goal under "What they want their site to do:", and "Reply to this email to answer <name>.". Never an id. **HTML** beside the text, in the shared look (Email HTML below): the heading `New inquiry from <business>`, Name, Business, Email and Starting from as rows, the goal under "What they want their site to do", and the same last line.
+- **Confirmation to the sender:** from the same address, with **no Reply-To**: `3dwebdev.com` receives no mail, and the text says so. It is fixed text that repeats nothing the sender typed (not even their name), so the form can't be used to send someone else a message. The same words are also sent as HTML in the shared look (Email HTML below), headed "Thanks for getting in touch", with `3dwebdev.com` as a link:
 
   ```
   Subject: Thanks for getting in touch
@@ -1004,9 +1004,18 @@ It is safe to re-run or overlap: an item already published no longer matches. A 
 
 - **To** every active site owner account linked to the website, from `3D Web Dev <notifications@3dwebdev.com>`, **Reply-To the visitor's email**, so the site owner answers with Reply. Every address but the Reply-To is read from the database by id. No email when the website has no active site owner: the message is still saved.
 - **Content, plain text:** the subject `New message for <website> from <name>` (line breaks replaced by spaces), then `Name:`, `Email:`, each extra as `<label>: <value>`, the message under "Message:", "Photos attached: N" when there are any, and "Reply to this email to answer <name>.". Never an id or a link: the site owner answers with Reply.
-- **Content, HTML,** sent beside the text, which stays the fallback: the same content, styled like the 3D Web Dev landing page (near-black with gold labels, the same in light and dark mode, the "3D | WD" wordmark as text, Syne and Barlow with Arial as the fallback), with Name, Email and each extra as label and value rows of a table, in the order sent. Inline styles and a table layout only, no links and no images. Every value the visitor sent, and the website's name, is HTML-escaped.
+- **Content, HTML,** sent beside the text, which stays the fallback: the same content in the shared look (Email HTML below), headed `New message for <website>`, with Name, Email and each extra as label and value rows of a table, in the order sent.
 - **Photos** are Resend `attachments` (`photo-1.jpg` and so on, base64). They are held in memory from the request to this call only, never written to the database, a log or storage.
 - **No email to the visitor.**
 - **After commit, fire-and-forget,** like the other emails: the route answers `201` first and doesn't await it, and it catches every error itself.
 - **Production only:** with `RESEND_API_KEY` empty (locally, in tests and on staging) nothing is sent.
 - **Failure** (non-2xx, timeout, network error, a database error): log the inquiry id and the status or error name, and report the same line to Sentry as a warning (`lib/sentry.js` → `reportWarning`). **Never** log or report the key, an email address, a name, the message, an extra or a photo.
+
+## Email HTML
+
+`lib/emailHtml.js` holds the look the inquiry emails share (both kinds, and the confirmation), styled like the 3D Web Dev landing page. Each email's plain text stays its fallback.
+
+- **Look:** near-black with gold labels, the same in light and dark mode, Syne and Barlow Semi Condensed with Arial as the fallback. Inline styles and a table layout only, since mail apps drop most other CSS.
+- **The wordmark** is an image, `https://api.3dwebdev.com/email/wordmark.png` (Syne Bold, drawn at twice its shown 111 × 28, on the card's colour), since most mail apps load no web fonts; its alt text is "3D | WD". The API serves it from `assets/email/` at `GET /email/wordmark.png`, outside `/api` and the API Contract, with `Cross-Origin-Resource-Policy: cross-origin` so mail apps can load it. Emails are only sent in production, so the address is production's.
+- **Links:** the sender's email is the one link in an inquiry email, a `mailto:` in the text's colour with no underline; the confirmation's one link is `3dwebdev.com`. Mail apps make links of their own from addresses and phone numbers in their default blue, so the page also sets `format-detection` off and recolours those links to the text around them (Apple Mail, the Gmail apps, Samsung). No other link and no other image.
+- **Escaping:** every value a sender typed, and a website's name, is HTML-escaped.
