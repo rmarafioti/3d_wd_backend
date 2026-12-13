@@ -1,5 +1,5 @@
 // Request tests for the app-level middleware stack (app.js): health check, unknown routes,
-// malformed JSON, the JSON body limit, the CSRF header and CORS.
+// malformed JSON, the JSON body limit, the CSRF header, CORS and the emails' images.
 require('./testing/setup');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -27,6 +27,14 @@ describe('app', () => {
 
     assert.equal(res.status, 200);
     assert.deepEqual(res.body, { data: { ok: true } });
+  });
+
+  it("serves the emails' wordmark to any origin", async () => {
+    const res = await request(app).get('/email/wordmark.png');
+
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['content-type'], 'image/png');
+    assert.equal(res.headers['cross-origin-resource-policy'], 'cross-origin');
   });
 
   it('returns the JSON 404 envelope for an unknown route', async () => {

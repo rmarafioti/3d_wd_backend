@@ -2,6 +2,16 @@
 // lib/resend.js. Fire-and-forget: it never rejects, and sends nothing without RESEND_API_KEY.
 const prisma = require('../prisma');
 const { failureReason, isEmailOn, sendEmail } = require('../lib/resend');
+const {
+  composePage,
+  detailRow,
+  detailTable,
+  emailLink,
+  escapeHtml,
+  paragraph,
+  siteLink,
+  textBlock,
+} = require('../lib/emailHtml');
 const { reportWarning } = require('../lib/sentry');
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -13,8 +23,9 @@ const STARTING_POINTS = {
   no_website: "I don't have a website yet",
 };
 
-// Fixed text that repeats nothing the sender typed, so the form can't be used to send a message to
-// someone else's address. It has no Reply-To: 3dwebdev.com receives no mail.
+// Fixed text, and the same in HTML, that repeats nothing the sender typed, so the form can't be
+// used to send a message to someone else's address. It has no Reply-To: 3dwebdev.com receives no
+// mail.
 const CONFIRMATION = {
   subject: 'Thanks for getting in touch',
   text: [
@@ -28,6 +39,19 @@ const CONFIRMATION = {
     'https://3dwebdev.com',
     '',
   ].join('\n'),
+  html: composePage(
+    'Thanks for getting in touch',
+    [
+      paragraph(
+        "Thanks for reaching out to 3D Web Dev. Your message has been sent, and I'll reply to you soon.",
+        { top: 0 },
+      ),
+      paragraph("This address doesn't receive replies.", { dim: true }),
+      paragraph(`Rich<br>3D Web Dev<br>${siteLink('https://3dwebdev.com', '3dwebdev.com')}`, {
+        top: 28,
+      }),
+    ].join('\n'),
+  ),
 };
 
 // Logged with the inquiry id only, never an address, a name or the message.
@@ -51,7 +75,25 @@ function composeInquiryEmail(inquiry) {
     `Reply to this email to answer ${inquiry.name}.`,
     '',
   ].join('\n');
-  return { subject: `New inquiry: ${inquiry.business}`, text };
+  // The same content in the landing page's look (lib/emailHtml.js), the sender's email as its one
+  // link, coloured, so no mail app paints it blue.
+  const html = composePage(
+    `New inquiry from ${inquiry.business}`,
+    [
+      detailTable([
+        detailRow('Name', escapeHtml(inquiry.name)),
+        detailRow('Business', escapeHtml(inquiry.business)),
+        detailRow('Email', emailLink(inquiry.email)),
+        detailRow('Starting from', escapeHtml(STARTING_POINTS[inquiry.startingPoint])),
+      ]),
+      textBlock('What they want their site to do', inquiry.goal),
+      paragraph(`Reply to this email to answer ${escapeHtml(inquiry.name)}.`, {
+        dim: true,
+        top: 32,
+      }),
+    ].join('\n'),
+  );
+  return { subject: `New inquiry: ${inquiry.business}`, text, html };
 }
 
 // True when the same address sent an earlier inquiry in the 24 hours before this one. Ids are
