@@ -180,7 +180,7 @@ describe('sendWebsiteInquiryEmail', () => {
     const [{ html }] = sentBodies();
     assert.match(
       html,
-      /<img src="https:\/\/api\.3dwebdev\.com\/email\/wordmark\.png"[^>]* alt="3D \| WD"/,
+      /<img src="https:\/\/api\.3dwebdev\.com\/email\/wordmark\.png(\?v=\d+)?"[^>]* alt="3D \| WD"/,
     );
     assert.match(html, /a\[x-apple-data-detectors\], u \+ #body a/);
     assert.match(html, /<body id="body"/);
