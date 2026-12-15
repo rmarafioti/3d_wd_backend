@@ -1,5 +1,6 @@
 // The Express app: the middleware stack (docs/endpoints.md → Middleware Stack), the routers, the
 // 404 and the error handler. Exported without listening, for index.js and the tests.
+const path = require('node:path');
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
@@ -20,6 +21,15 @@ const WEBSITE_CONTACT_PATH = '/api/public/contact';
 app.set('trust proxy', 2);
 
 app.use(helmet());
+// The emails' images (lib/emailHtml.js), outside /api. Mail apps load them from another origin,
+// so helmet's same-origin resource policy is lifted for them alone.
+app.use(
+  '/email',
+  express.static(path.join(__dirname, 'assets', 'email'), {
+    maxAge: '30d',
+    setHeaders: (res) => res.set('Cross-Origin-Resource-Policy', 'cross-origin'),
+  }),
+);
 // Exact origin, never a wildcard: browsers refuse credentialed responses with `*`.
 app.use(
   cors({

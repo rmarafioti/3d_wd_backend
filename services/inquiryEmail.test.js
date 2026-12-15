@@ -65,7 +65,11 @@ describe('sendInquiryEmails', () => {
 
     assert.equal(fetchMock.mock.callCount(), 2);
     const emails = sentEmails();
-    assert.deepEqual(emails['rich@example.com'], {
+    const { html: adminHtml, ...adminEmail } = emails['rich@example.com'];
+    const { html: confirmationHtml, ...confirmation } = emails['sam@example.com'];
+    assert.equal(typeof adminHtml, 'string');
+    assert.equal(typeof confirmationHtml, 'string');
+    assert.deepEqual(adminEmail, {
       from: '3D Web Dev <notifications@3dwebdev.com>',
       to: ['rich@example.com'],
       reply_to: 'sam@example.com',
@@ -83,12 +87,75 @@ describe('sendInquiryEmails', () => {
         '',
       ].join('\n'),
     });
-    assert.deepEqual(emails['sam@example.com'], {
+    assert.deepEqual(confirmation, {
       from: '3D Web Dev <notifications@3dwebdev.com>',
       to: ['sam@example.com'],
       subject: 'Thanks for getting in touch',
       text: CONFIRMATION_TEXT,
     });
+  });
+
+  it("sends the admin an HTML version with every field in order and the sender's email as its one link", async () => {
+    await createAdmin({ email: 'rich@example.com' });
+    const inquiry = await createInquiry({ goal: 'Bring in bookings.\nAnd walk-ins.' });
+
+    await sendInquiryEmails(inquiry.id);
+
+    const { html } = sentEmails()['rich@example.com'];
+    const order = [
+      'alt="3D | WD"',
+      'New inquiry from Rivera Tattoo',
+      '>Name<',
+      '>Sam Rivera<',
+      '>Business<',
+      '>Rivera Tattoo<',
+      '>Email<',
+      '>sam@example.com<',
+      '>Starting from<',
+      'I have a website, but it isn&#39;t bringing in work',
+      '>What they want their site to do<',
+      'Bring in bookings.<br>And walk-ins.',
+      'Reply to this email to answer Sam Rivera.',
+    ].map((part) => html.indexOf(part));
+    assert.equal(order.includes(-1), false);
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b),
+    );
+    assert.deepEqual(html.match(/<a [^>]*>/g), [
+      '<a href="mailto:sam@example.com" style="color:#d8d6e0;text-decoration:none;">',
+    ]);
+  });
+
+  it('escapes every value the sender typed in the HTML', async () => {
+    await createAdmin({ email: 'rich@example.com' });
+    const inquiry = await createInquiry({
+      name: '<script>alert(1)</script>',
+      business: 'Tom & "Jerry"',
+      goal: '<img src=x onerror=alert(1)>',
+    });
+
+    await sendInquiryEmails(inquiry.id);
+
+    const { html } = sentEmails()['rich@example.com'];
+    assert.equal(html.includes('<script>'), false);
+    assert.equal(html.includes('<img src=x'), false);
+    assert.equal(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), true);
+    assert.equal(html.includes('Tom &amp; &quot;Jerry&quot;'), true);
+  });
+
+  it('sends the sender a styled confirmation that repeats nothing they typed', async () => {
+    const inquiry = await createInquiry();
+
+    await sendInquiryEmails(inquiry.id);
+
+    const { html } = sentEmails()['sam@example.com'];
+    assert.equal(html.includes('alt="3D | WD"'), true);
+    assert.equal(html.includes('Thanks for getting in touch'), true);
+    assert.equal(html.includes("This address doesn't receive replies."), true);
+    for (const typed of ['Sam Rivera', 'Rivera Tattoo', 'sam@example.com', 'Bring in bookings.']) {
+      assert.equal(html.includes(typed), false);
+    }
   });
 
   it('keeps the subject to one line when the business holds a line break', async () => {
