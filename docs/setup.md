@@ -568,17 +568,17 @@ Uploads happen at Publish and the save follows straight away, so 24 hours leaves
 
 ### Client websites
 
-A client website shows its images with `next/image`, so its `next.config` must allow their host. It allows only its own images in 3DWD's account, never all of `res.cloudinary.com`: three `remotePatterns` entries (five once it shows a gallery's crops), each with `protocol: "https"` and `hostname: "res.cloudinary.com"`:
+A client website shows its images with `next/image`, so its `next.config` must allow their host. It allows only its own images in 3DWD's account, never all of `res.cloudinary.com`: three `remotePatterns` entries (five once it shows crops: a gallery's, or staff profiles', whose main photo is always cropped), each with `protocol: "https"` and `hostname: "res.cloudinary.com"`:
 
-| `pathname`                                                  | Allows                                                 |
-| ----------------------------------------------------------- | ------------------------------------------------------ |
-| `/<cloud name>/image/upload/*/3dwd/<media_folder>/**`       | its uploads, production                                |
-| `/<cloud name>/image/upload/*/3dwd-dev/<media_folder>/**`   | its uploads, local testing                             |
-| `/<cloud name>/image/upload/**/<static folder>/**`          | its own static images (Stevie: `stevie_the_dog`)       |
-| `/<cloud name>/image/upload/*/*/3dwd/<media_folder>/**`     | its gallery crops, production (only with a gallery)    |
-| `/<cloud name>/image/upload/*/*/3dwd-dev/<media_folder>/**` | its gallery crops, local testing (only with a gallery) |
+| `pathname`                                                  | Allows                                                      |
+| ----------------------------------------------------------- | ----------------------------------------------------------- |
+| `/<cloud name>/image/upload/*/3dwd/<media_folder>/**`       | its uploads, production                                     |
+| `/<cloud name>/image/upload/*/3dwd-dev/<media_folder>/**`   | its uploads, local testing                                  |
+| `/<cloud name>/image/upload/**/<static folder>/**`          | its own static images (Stevie: `stevie_the_dog`)            |
+| `/<cloud name>/image/upload/*/*/3dwd/<media_folder>/**`     | its crops, production (with galleries or staff profiles)    |
+| `/<cloud name>/image/upload/*/*/3dwd-dev/<media_folder>/**` | its crops, local testing (with galleries or staff profiles) |
 
-In a pattern `*` matches exactly one path segment: the version (`v1760000000`) in a stored `src`, and the crop then the version in a gallery crop (Gallery crops). The crop rows are added when the website first shows a gallery (the one-`*` pattern refuses a cropped URL, the `*/*` pattern accepts it, and both refuse `steviethedog-2`). Another website's folder, a sibling folder such as `steviethedog-2`, and other Cloudinary accounts are refused. The client guide (`client-kit`'s `docs/cms/`, synced into each client repo: `client-website.md` → Images and `galleries.md` → Images) carries the same rule.
+In a pattern `*` matches exactly one path segment: the version (`v1760000000`) in a stored `src`, and the crop then the version in a cropped image (Gallery crops, Staff profile photos). The crop rows are added when the website first shows a gallery or staff profiles (the one-`*` pattern refuses a cropped URL, the `*/*` pattern accepts it, and both refuse `steviethedog-2`). Another website's folder, a sibling folder such as `steviethedog-2`, and other Cloudinary accounts are refused. The client guide (`client-kit`'s `docs/cms/`, synced into each client repo: `client-website.md` → Images, `galleries.md` → Images and `staff-profiles.md` → Images) carries the same rule.
 
 ## Seed Users
 

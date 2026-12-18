@@ -407,7 +407,7 @@ Rate limits (`lib/rateLimit.js`, express-rate-limit, in-memory per instance). Ov
 | ---------------------------------------------------------------------------------------------- | ------------- | ---------- |
 | `POST /api/auth/login`                                                                         | 5 per 15 min  | IP         |
 | `GET /api/public/*`, valid key                                                                 | 30 per minute | website    |
-| `GET /api/public/*`, refused key                                                               | 10 per minute | IP         |
+| `/api/public/*`, refused key                                                                   | 10 per minute | IP         |
 | `POST /api/siteOwner/uploads/sign`                                                             | 10 per 15 min | site owner |
 | `POST /api/siteOwner/threads` and `POST /api/siteOwner/threads/:id/messages`, counted together | 20 per 15 min | site owner |
 | `POST /api/contact`                                                                            | 5 per hour    | IP         |
