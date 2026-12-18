@@ -386,6 +386,7 @@ Rejected examples (`400` on `body.N.text`):
 Applied in `app.js` / `api/index.js`, in this order:
 
 1. `helmet()` — standard security headers.
+   - Then the emails' images, served from `assets/email` at `/email` (outside `/api`), with `Cross-Origin-Resource-Policy: cross-origin` so mail apps on another origin can load them.
 2. `cors({ origin: process.env.CORS_ORIGIN, credentials: true, allowedHeaders: ['Content-Type', 'X-CSRF-Protection', 'Authorization'] })` — exact origin, never a wildcard.
 3. `express.json({ limit: '256kb' })` and `cookie-parser`. The limit is set explicitly (Express defaults to 100kb) so a post at its validation limits always fits. `POST /api/public/contact` is skipped here: its router parses its body itself, up to 5 MB, once the API key has passed, so a request without a valid key is refused before a large body is read.
 4. `requireCsrfHeader` — every `POST` / `PATCH` / `DELETE` without `X-CSRF-Protection: 1` returns `403`. `GET` passes through.
