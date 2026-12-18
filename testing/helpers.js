@@ -110,13 +110,15 @@ function imageElement(image) {
 }
 
 // Creates a post with its body, inserted in list order, in one transaction. `body` is a list of
-// paragraph() / imageElement() items. Returns the post with its images (in body order).
+// paragraph() / imageElement() items. The slug is unique unless one is passed. Returns the post
+// with its images (in body order).
 function createPost(website, { body = [paragraph()], status = 'published', ...overrides } = {}) {
   return prisma.$transaction(async (tx) => {
     const post = await tx.post.create({
       data: {
         websiteId: website.id,
         postName: 'Post',
+        slug: `post-${unique()}`,
         status,
         ...overrides,
       },

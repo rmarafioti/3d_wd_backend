@@ -284,7 +284,7 @@ Table audit_event {
   action      string   [not null]  // e.g. post.updated (docs/endpoints.md → Audit Log)
   actor_id    string   [null]      // the signed-in account; null for a failed login with no account, a scheduled publish or either kind of inquiry
   actor_email string   [null]      // the actor's email, readable at a glance; null for an unverified token, a scheduled publish or either kind of inquiry
-  target_type string   [null]      // account, website, post, gallery, ability, notification, thread, inquiry or website_inquiry
+  target_type string   [null]      // account, website, post, gallery, ability, notification, thread, inquiry, website_inquiry or staffProfile
   target_id   string   [null]
   metadata    json     [null]      // never a key, secret, token, header or post content
   ip          string   [null]
@@ -548,7 +548,7 @@ A letter that doesn't decompose into a base letter and a mark (`ß`, `ø`, `æ`,
 
 A staff profile's slug is made from its name by the same steps 1 to 5, against the website's other profiles (`Jess Rivera` → `jess-rivera`, then `jess-rivera-2`); there is no slug to enter. It never changes, even when the name is edited.
 
-The `add_post_slug` migration gave every post that existed a slug by the same rule, written in SQL (its test checks the two agree): on each website, the earliest post took the slug and later ones `-2`, `-3`. The column's database default, 8 random hex characters, gave posts with no letter or digit in their header their code, and covers a post created by the previous code while that deploy rolled out. The app always sets the slug itself.
+The `add_post_slug` migration gave every post that existed a slug by the same rule, written in SQL (its test checks the two agree): on each website, the earliest post took the slug and later ones `-2`, `-3`. A post with no letter or digit in its header got the column's database default then, 8 random hex characters, as its code. The `drop_post_slug_default` migration removed that default once no running code relied on it: the app always sets the slug itself.
 
 ### Upload cleanup
 

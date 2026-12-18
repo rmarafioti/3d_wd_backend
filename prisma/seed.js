@@ -11,6 +11,7 @@ if (process.env.NODE_ENV === 'production' && !process.argv.includes('--confirm-p
 
 const prisma = require('./index');
 const { admin } = require('./seedData');
+const { describeError } = require('../lib/errorLog');
 
 async function main() {
   if (!admin.email) {
@@ -34,7 +35,7 @@ async function main() {
 
 main()
   .catch((error) => {
-    console.error('Seed failed:', error);
+    console.error('Seed failed:', describeError(error));
     process.exitCode = 1;
   })
   .finally(() => prisma.$disconnect());

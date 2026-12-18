@@ -163,9 +163,8 @@ model Post {
   header      String? // optional public headline
   subHeader   String?    @map("sub_header")
   // Set once at create (lib/slug.js), never changed: the web address entered, else made from the
-  // header, else a code. The default only serves inserts by code older than the column, during the
-  // deploy that adds it: new code always sets it.
-  slug        String     @default(dbgenerated("\"left\"(replace((gen_random_uuid())::text, '-'::text, ''::text), 8)"))
+  // header, else a code.
+  slug        String
   status      PostStatus @default(published)
   publishAt   DateTime?  @map("publish_at") // a draft's go-live date; the scheduled publish job flips it
   publishedAt DateTime?  @map("published_at") // when it last went from draft to published; null while a draft
@@ -468,7 +467,7 @@ model AuditEvent {
   action     String // one of the AUDIT_ACTIONS in lib/audit.js
   actorId    String?  @map("actor_id") // the signed-in account; null for a failed login with no account, a scheduled publish, or an inquiry
   actorEmail String?  @map("actor_email") // the actor's email, readable at a glance; null for an unverified token, a scheduled publish, or an inquiry
-  targetType String?  @map("target_type") // 'account', 'website', 'post', 'gallery', 'ability', 'notification', 'thread', 'inquiry' or 'website_inquiry'
+  targetType String?  @map("target_type") // 'account', 'website', 'post', 'gallery', 'ability', 'notification', 'thread', 'inquiry', 'website_inquiry' or 'staffProfile'
   targetId   String?  @map("target_id")
   metadata   Json?
   ip         String?
