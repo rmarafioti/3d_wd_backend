@@ -7,8 +7,7 @@ const {
   itemId,
   websiteId,
   galleryImageShape,
-  refineCrops,
-  refineCropConsistency,
+  croppedImageList,
   status,
   publishAt,
   refinePublishAt,
@@ -17,15 +16,12 @@ const {
 const MAX_IMAGES = 30;
 
 function imageList(shape) {
-  const image = z.object(shape, { error: 'Image is required.' }).superRefine(refineCrops);
-  return (
-    z
-      .array(image, { error: 'Images must be a list.' })
-      .min(1, 'Add at least one image.')
-      .max(MAX_IMAGES, `A gallery can have at most ${MAX_IMAGES} images.`)
-      // Only once every image passed its own checks, so the rules read crops that are whole.
-      .superRefine(refineCropConsistency, { when: (payload) => payload.issues.length === 0 })
-  );
+  return croppedImageList(shape, {
+    listError: 'Images must be a list.',
+    minMessage: 'Add at least one image.',
+    max: MAX_IMAGES,
+    maxMessage: `A gallery can have at most ${MAX_IMAGES} images.`,
+  });
 }
 
 const galleryFields = {

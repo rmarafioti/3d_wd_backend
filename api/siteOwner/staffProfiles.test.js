@@ -9,9 +9,8 @@ const {
   CSRF,
   resetState,
   disconnect,
+  createAdmin,
   createWebsite,
-  createSiteOwner,
-  linkWebsite,
   imageSrc,
   createStaffProfile,
   createAbility,
@@ -120,6 +119,37 @@ async function cropRequests() {
 }
 
 describe('site owner staff profile route guards', () => {
+  const routes = [
+    ['post', '/api/siteOwner/staffProfiles'],
+    ['post', '/api/siteOwner/staffProfiles/batch'],
+    ['patch', '/api/siteOwner/staffProfiles/order'],
+    ['get', '/api/siteOwner/staffProfiles/some-id'],
+    ['patch', '/api/siteOwner/staffProfiles/some-id'],
+    ['patch', '/api/siteOwner/staffProfiles/some-id/status'],
+    ['patch', '/api/siteOwner/staffProfiles/some-id/publishAt'],
+    ['delete', '/api/siteOwner/staffProfiles/some-id'],
+  ];
+
+  for (const [method, path] of routes) {
+    it(`returns 401 for ${method.toUpperCase()} ${path} without a session`, async () => {
+      const res = await request(app)[method](path).set(CSRF);
+
+      assert.equal(res.status, 401);
+      assert.deepEqual(res.body, {
+        error: { message: 'Your session expired, please sign in again.' },
+      });
+    });
+
+    it(`returns 403 for ${method.toUpperCase()} ${path} as the admin`, async () => {
+      const admin = await createAdmin();
+
+      const res = await as(admin, method, path);
+
+      assert.equal(res.status, 403);
+      assert.deepEqual(res.body, { error: { message: 'You do not have access to this page.' } });
+    });
+  }
+
   it('returns 403 for a write without the CSRF header', async () => {
     const { owner, website } = await ownerWithStaffProfiles();
 
@@ -479,6 +509,40 @@ describe('POST /api/siteOwner/staffProfiles', () => {
       portfolio: 'Add a thumbnail crop to every image, or remove them all.',
     });
   });
+
+  it('saves the words with an email, blank as null, and drops them without an email', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const send = (body) =>
+      as(owner, 'post', '/api/siteOwner/staffProfiles').send({
+        websiteId: website.id,
+        name: 'Jess',
+        ...body,
+      });
+
+    const words = await send({ email: 'jess@example.com', emailText: ' Email me ' });
+    const blank = await send({ email: 'jess@example.com', emailText: '' });
+    const noEmail = await send({ emailText: 'Email me' });
+
+    assert.equal(words.body.data.emailText, 'Email me');
+    assert.equal(blank.body.data.emailText, null);
+    assert.equal(noEmail.body.data.emailText, null);
+  });
+
+  it('returns 400 for email text over 100 characters', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+
+    const res = await as(owner, 'post', '/api/siteOwner/staffProfiles').send({
+      websiteId: website.id,
+      name: 'Jess',
+      email: 'jess@example.com',
+      emailText: 'x'.repeat(101),
+    });
+
+    assert.equal(res.status, 400);
+    assert.deepEqual(res.body.error.fields, {
+      emailText: 'Email text must be 100 characters or fewer.',
+    });
+  });
 });
 
 describe('GET /api/siteOwner/staffProfiles/:id', () => {
@@ -659,6 +723,62 @@ describe('PATCH /api/siteOwner/staffProfiles/:id', () => {
     const stored = await prisma.staffProfile.findUniqueOrThrow({ where: { id: profile.id } });
     assert.equal(stored.name, 'Theirs');
   });
+
+  it('sets, clears and drops the words on edit', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const profile = await createStaffProfile(website);
+    const send = (body) =>
+      as(owner, 'patch', `/api/siteOwner/staffProfiles/${profile.id}`).send(editProfile(body));
+
+    const set = await send({ email: 'jess@example.com', emailText: 'My email' });
+    const cleared = await send({ email: 'jess@example.com', emailText: null });
+    await send({ email: 'jess@example.com', emailText: 'My email' });
+    const dropped = await send({ email: null, emailText: 'My email' });
+
+    assert.equal(set.body.data.emailText, 'My email');
+    assert.equal(cleared.body.data.emailText, null);
+    assert.equal(dropped.body.data.emailText, null);
+  });
+
+  it("returns 400 on photo.crop for a photo that isn't the frame's shape, and changes nothing", async () => {
+    const { owner, website } = await ownerWithStaffProfiles('portrait');
+    const profile = await createStaffProfile(website, { name: 'Jess' });
+
+    const res = await as(owner, 'patch', `/api/siteOwner/staffProfiles/${profile.id}`).send(
+      editProfile({
+        name: 'Changed',
+        photo: photo(website, { crop: { x: 0, y: 0, width: 1000, height: 1000 } }),
+      }),
+    );
+
+    assert.equal(res.status, 400);
+    assert.deepEqual(res.body, {
+      error: { message: FIX_FIELDS, fields: { 'photo.crop': PHOTO_CROP } },
+    });
+    const stored = await prisma.staffProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    assert.equal(stored.name, 'Jess');
+  });
+
+  it("returns 400 Invalid image. for a photo or portfolio image outside the website's folder, and changes nothing", async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const { website: other } = await createWebsite();
+    const profile = await createStaffProfile(website, { name: 'Jess' });
+    const send = (body) =>
+      as(owner, 'patch', `/api/siteOwner/staffProfiles/${profile.id}`).send(
+        editProfile({ name: 'Changed', ...body }),
+      );
+
+    const badPhoto = await send({ photo: photo(website, { src: imageSrc(other) }) });
+    const badPortfolio = await send({ portfolio: [image(website, { src: imageSrc(other) })] });
+
+    for (const res of [badPhoto, badPortfolio]) {
+      assert.equal(res.status, 400);
+      assert.deepEqual(res.body, INVALID_IMAGE);
+    }
+    const stored = await prisma.staffProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    assert.equal(stored.name, 'Jess');
+    assert.equal(await prisma.portfolioImage.count(), 0);
+  });
 });
 
 describe('PATCH /api/siteOwner/staffProfiles/:id/status', () => {
@@ -691,6 +811,21 @@ describe('PATCH /api/siteOwner/staffProfiles/:id/status', () => {
 
     assert.equal(res.status, 400);
     assert.deepEqual(res.body.error.fields, { status: 'Status must be draft or published.' });
+  });
+
+  it("returns 404 for another owner's profile and changes nothing", async () => {
+    const { owner } = await ownerWithStaffProfiles();
+    const { website: other } = await createWebsite();
+    const profile = await createStaffProfile(other);
+
+    const res = await as(owner, 'patch', `/api/siteOwner/staffProfiles/${profile.id}/status`).send({
+      status: 'draft',
+    });
+
+    assert.equal(res.status, 404);
+    assert.deepEqual(res.body, STAFF_PROFILE_NOT_FOUND);
+    const stored = await prisma.staffProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    assert.equal(stored.status, 'published');
   });
 });
 
@@ -727,6 +862,25 @@ describe('PATCH /api/siteOwner/staffProfiles/:id/publishAt', () => {
     assert.equal(res.status, 400);
     assert.deepEqual(res.body.error.fields, { publishAt: 'Only a draft can have a go-live date.' });
   });
+
+  it("returns 404 for another owner's profile and changes nothing", async () => {
+    const { owner } = await ownerWithStaffProfiles();
+    const { website: other } = await createWebsite();
+    const profile = await createStaffProfile(other, { status: 'draft' });
+
+    const res = await as(
+      owner,
+      'patch',
+      `/api/siteOwner/staffProfiles/${profile.id}/publishAt`,
+    ).send({
+      publishAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+
+    assert.equal(res.status, 404);
+    assert.deepEqual(res.body, STAFF_PROFILE_NOT_FOUND);
+    const stored = await prisma.staffProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    assert.equal(stored.publishAt, null);
+  });
 });
 
 describe('DELETE /api/siteOwner/staffProfiles/:id', () => {
@@ -754,6 +908,20 @@ describe('DELETE /api/siteOwner/staffProfiles/:id', () => {
     });
     const after = await as(owner, 'get', `/api/siteOwner/staffProfiles/${profile.id}`);
     assert.equal(after.status, 404);
+  });
+
+  it("returns 404 for another owner's profile and changes nothing", async () => {
+    const { owner } = await ownerWithStaffProfiles();
+    const { website: other } = await createWebsite();
+    const profile = await createStaffProfile(other);
+
+    const res = await as(owner, 'delete', `/api/siteOwner/staffProfiles/${profile.id}`);
+
+    assert.equal(res.status, 404);
+    assert.deepEqual(res.body, STAFF_PROFILE_NOT_FOUND);
+    const stored = await prisma.staffProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    assert.equal(stored.deletedAt, null);
+    assert.deepEqual(await auditEvents(), []);
   });
 });
 
@@ -839,44 +1007,6 @@ describe('PATCH /api/siteOwner/staffProfiles/order', () => {
 
     assert.equal(res.status, 404);
     assert.deepEqual(res.body, WEBSITE_NOT_FOUND);
-  });
-});
-
-describe('GET /api/siteOwner/websites staff profiles', () => {
-  it("lists the website's profiles that aren't deleted, drafts included, in the team page's order", async () => {
-    const owner = await createSiteOwner();
-    const { website } = await createWebsite();
-    await linkWebsite(owner, website);
-    const later = await createStaffProfile(website, { name: 'Later', position: 2 });
-    const draft = await createStaffProfile(website, {
-      name: 'Draft',
-      position: 1,
-      status: 'draft',
-    });
-    await createStaffProfile(website, { position: 0, deletedAt: new Date() });
-
-    const res = await as(owner, 'get', '/api/siteOwner/websites');
-
-    assert.deepEqual(res.body.data[0].staffProfiles, [
-      {
-        id: draft.id,
-        name: 'Draft',
-        slug: draft.slug,
-        status: 'draft',
-        publishAt: null,
-        publishedAt: null,
-        createdAt: draft.createdAt.toISOString(),
-      },
-      {
-        id: later.id,
-        name: 'Later',
-        slug: later.slug,
-        status: 'published',
-        publishAt: null,
-        publishedAt: null,
-        createdAt: later.createdAt.toISOString(),
-      },
-    ]);
   });
 });
 
@@ -1070,62 +1200,20 @@ describe('POST /api/siteOwner/staffProfiles/batch', () => {
     assert.deepEqual(outside.body, INVALID_IMAGE);
     assert.equal(await prisma.staffProfile.count(), 0);
   });
-});
 
-describe('staff profile email text (emailText)', () => {
-  it('saves the words with an email, blank as null, and drops them without an email', async () => {
+  it("returns 400 on profiles.N.emailText for one profile's email text over 100 characters", async () => {
     const { owner, website } = await ownerWithStaffProfiles();
-    const send = (body) =>
-      as(owner, 'post', '/api/siteOwner/staffProfiles').send({
-        websiteId: website.id,
-        name: 'Jess',
-        ...body,
-      });
 
-    const words = await send({ email: 'jess@example.com', emailText: ' Email me ' });
-    const blank = await send({ email: 'jess@example.com', emailText: '' });
-    const noEmail = await send({ emailText: 'Email me' });
-
-    assert.equal(words.body.data.emailText, 'Email me');
-    assert.equal(blank.body.data.emailText, null);
-    assert.equal(noEmail.body.data.emailText, null);
-  });
-
-  it('sets, clears and drops the words on edit', async () => {
-    const { owner, website } = await ownerWithStaffProfiles();
-    const profile = await createStaffProfile(website);
-    const send = (body) =>
-      as(owner, 'patch', `/api/siteOwner/staffProfiles/${profile.id}`).send(editProfile(body));
-
-    const set = await send({ email: 'jess@example.com', emailText: 'My email' });
-    const cleared = await send({ email: 'jess@example.com', emailText: null });
-    await send({ email: 'jess@example.com', emailText: 'My email' });
-    const dropped = await send({ email: null, emailText: 'My email' });
-
-    assert.equal(set.body.data.emailText, 'My email');
-    assert.equal(cleared.body.data.emailText, null);
-    assert.equal(dropped.body.data.emailText, null);
-  });
-
-  it('returns 400 for words over 100 characters, on the field or on profiles.N in a staff', async () => {
-    const { owner, website } = await ownerWithStaffProfiles();
-    const emailText = 'x'.repeat(101);
-    const message = 'Email text must be 100 characters or fewer.';
-
-    const one = await as(owner, 'post', '/api/siteOwner/staffProfiles').send({
-      websiteId: website.id,
-      name: 'Jess',
-      email: 'jess@example.com',
-      emailText,
-    });
-    const staff = await as(owner, 'post', '/api/siteOwner/staffProfiles/batch').send({
-      websiteId: website.id,
-      profiles: [{ name: 'Sam' }, { name: 'Jess', email: 'jess@example.com', emailText }],
+    const res = await sendStaff(owner, website, {
+      profiles: [
+        { name: 'Sam' },
+        { name: 'Jess', email: 'jess@example.com', emailText: 'x'.repeat(101) },
+      ],
     });
 
-    assert.equal(one.status, 400);
-    assert.deepEqual(one.body.error.fields, { emailText: message });
-    assert.equal(staff.status, 400);
-    assert.deepEqual(staff.body.error.fields, { 'profiles.1.emailText': message });
+    assert.equal(res.status, 400);
+    assert.deepEqual(res.body.error.fields, {
+      'profiles.1.emailText': 'Email text must be 100 characters or fewer.',
+    });
   });
 });

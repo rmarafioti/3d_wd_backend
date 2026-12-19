@@ -557,40 +557,40 @@ describe('POST /api/public/contact', () => {
   });
 });
 
+const STAFF_PROFILE_NOT_FOUND = { error: { message: 'Staff profile not found.' } };
+
+function fetchStaff(apiKey, slug = '') {
+  const path = slug ? `/api/public/staffProfiles/${slug}` : '/api/public/staffProfiles';
+  return request(app).get(path).set('Authorization', `Bearer ${apiKey}`);
+}
+
+// A website whose Staff Profiles ability is live, on and portrait, unless overridden.
+async function websiteWithStaff(abilityOverrides = {}) {
+  const created = await createWebsite();
+  await createAbility(created.website, 'staffProfiles', {
+    frame: 'portrait',
+    status: 'live',
+    placement: 'live',
+    ...abilityOverrides,
+  });
+  return created;
+}
+
+// A portrait main photo's columns, cropped 800 × 1000 from 1000 × 1500.
+function photoColumns(website) {
+  return {
+    photoSrc: imageSrc(website, 'jess'),
+    photoWidth: 1000,
+    photoHeight: 1500,
+    photoAltText: 'Jess',
+    photoCropX: 100,
+    photoCropY: 200,
+    photoCropWidth: 800,
+    photoCropHeight: 1000,
+  };
+}
+
 describe('GET /api/public/staffProfiles', () => {
-  const STAFF_PROFILE_NOT_FOUND = { error: { message: 'Staff profile not found.' } };
-
-  function fetchStaff(apiKey, slug = '') {
-    const path = slug ? `/api/public/staffProfiles/${slug}` : '/api/public/staffProfiles';
-    return request(app).get(path).set('Authorization', `Bearer ${apiKey}`);
-  }
-
-  // A website whose Staff Profiles ability is live, on and portrait, unless overridden.
-  async function websiteWithStaff(abilityOverrides = {}) {
-    const created = await createWebsite();
-    await createAbility(created.website, 'staffProfiles', {
-      frame: 'portrait',
-      status: 'live',
-      placement: 'live',
-      ...abilityOverrides,
-    });
-    return created;
-  }
-
-  // A portrait main photo's columns, cropped 800 × 1000 from 1000 × 1500.
-  function photoColumns(website) {
-    return {
-      photoSrc: imageSrc(website, 'jess'),
-      photoWidth: 1000,
-      photoHeight: 1500,
-      photoAltText: 'Jess',
-      photoCropX: 100,
-      photoCropY: 200,
-      photoCropWidth: 800,
-      photoCropHeight: 1000,
-    };
-  }
-
   it("returns the website's published profiles in the owner's order, with photo and links, no portfolio", async () => {
     const { website, apiKey } = await websiteWithStaff();
     const second = await createStaffProfile(website, { name: 'Sam', slug: 'sam', position: 1 });
@@ -632,6 +632,23 @@ describe('GET /api/public/staffProfiles', () => {
     await assertNoSecrets(res.body);
   });
 
+  it('returns an empty list while Staff Profiles is added but not live, turned off, or removed', async () => {
+    for (const overrides of [
+      { status: 'added', placement: 'requested' },
+      { turnedOn: false },
+      { removedAt: new Date() },
+    ]) {
+      const { website, apiKey } = await websiteWithStaff(overrides);
+      await createStaffProfile(website, { slug: 'jess' });
+
+      const res = await fetchStaff(apiKey);
+
+      assert.deepEqual(res.body, { data: [] }, JSON.stringify(overrides));
+    }
+  });
+});
+
+describe('GET /api/public/staffProfiles/:slug', () => {
   it('returns one profile by its slug with everything, its portfolio in order', async () => {
     const { website, apiKey } = await websiteWithStaff();
     const profile = await createStaffProfile(website, {
@@ -688,7 +705,7 @@ describe('GET /api/public/staffProfiles', () => {
     assert.deepEqual(texts, ['Email me', 'Contact me', null]);
   });
 
-  it('shows nothing while Staff Profiles is added but not live, turned off, or removed', async () => {
+  it('returns 404 while Staff Profiles is added but not live, turned off, or removed', async () => {
     for (const overrides of [
       { status: 'added', placement: 'requested' },
       { turnedOn: false },
@@ -697,12 +714,10 @@ describe('GET /api/public/staffProfiles', () => {
       const { website, apiKey } = await websiteWithStaff(overrides);
       await createStaffProfile(website, { slug: 'jess' });
 
-      const list = await fetchStaff(apiKey);
-      const one = await fetchStaff(apiKey, 'jess');
+      const res = await fetchStaff(apiKey, 'jess');
 
-      assert.deepEqual(list.body, { data: [] }, JSON.stringify(overrides));
-      assert.equal(one.status, 404);
-      assert.deepEqual(one.body, STAFF_PROFILE_NOT_FOUND);
+      assert.equal(res.status, 404, JSON.stringify(overrides));
+      assert.deepEqual(res.body, STAFF_PROFILE_NOT_FOUND);
     }
   });
 

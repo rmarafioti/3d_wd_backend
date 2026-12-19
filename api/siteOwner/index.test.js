@@ -18,6 +18,7 @@ const {
   imageElement,
   createPost,
   createGallery,
+  createStaffProfile,
   createAbility,
   createOwnerWithWebsite,
   sessionCookie,
@@ -270,6 +271,40 @@ describe('GET /api/siteOwner/websites', () => {
       ],
     });
     await assertNoSecrets(res.body);
+  });
+
+  it("lists each website's staff profiles that aren't deleted, drafts included, in the team page's order", async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const later = await createStaffProfile(website, { name: 'Later', position: 2 });
+    const draft = await createStaffProfile(website, {
+      name: 'Draft',
+      position: 1,
+      status: 'draft',
+    });
+    await createStaffProfile(website, { position: 0, deletedAt: new Date() });
+
+    const res = await as(owner, 'get', '/api/siteOwner/websites');
+
+    assert.deepEqual(res.body.data[0].staffProfiles, [
+      {
+        id: draft.id,
+        name: 'Draft',
+        slug: draft.slug,
+        status: 'draft',
+        publishAt: null,
+        publishedAt: null,
+        createdAt: draft.createdAt.toISOString(),
+      },
+      {
+        id: later.id,
+        name: 'Later',
+        slug: later.slug,
+        status: 'published',
+        publishAt: null,
+        publishedAt: null,
+        createdAt: later.createdAt.toISOString(),
+      },
+    ]);
   });
 });
 

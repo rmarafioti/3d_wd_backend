@@ -106,7 +106,8 @@ For each file, against `CLAUDE.md` → Code Style:
 - Naming: `requireX`, `xSchema` / `xShape`, `assertX`, `toX` / `fromX`, `findX`, `input`, `tx`, booleans as questions, the docs' vocabulary.
 - Input only through `validate()` (no hand trimming, lowercasing or checks in a route; login's `safeParse` is the exception). Errors thrown as `ServerError`, never sent by hand.
 - Raw SQL only as a tagged `$queryRaw` with a comment saying why (`check:rules` refuses the unsafe forms): `grep -rn -E 'queryRaw|executeRaw' --include='*.js' --exclude-dir=node_modules .`
-  Finding: a file that breaks a written rule, or two files doing the same thing two ways where no rule decides it (a **decision**: the rule gets written first).
+
+Finding: a file that breaks a written rule, or two files doing the same thing two ways where no rule decides it (a **decision**: the rule gets written first).
 
 ### Step 2: No dead code (Checklist 2)
 

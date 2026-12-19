@@ -32,7 +32,7 @@ const GALLERIES_PER_GALLERY = 'Photo Galleries are requested one gallery at a ti
 const NOT_REQUESTED = "This ability hasn't been requested yet.";
 
 // Soft-deletes or restores the ability's items (`where` picks them) with one event each, inside the
-// caller's transaction, and returns them.
+// caller's transaction.
 async function setItemsDeletedAt(tx, req, kind, where, data, action) {
   const { model } = ABILITY_ITEMS[kind];
   const items = await tx[model].findMany({ where, select: { id: true, websiteId: true } });
@@ -40,7 +40,6 @@ async function setItemsDeletedAt(tx, req, kind, where, data, action) {
   for (const item of items) {
     await recordContentEvent(tx, req, action, model, item);
   }
-  return items;
 }
 
 // A first add, or an add more than 30 days after a removal, once the items it deleted are gone for

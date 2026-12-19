@@ -41,6 +41,18 @@ function fieldErrors(schema, data) {
   }
 }
 
+// The fastest of `runs` timings of fn, in ms. A busy machine (a slow CI runner, suites running at
+// once) only adds time, so the fastest run is the code's own speed; a slow scan fails every run.
+function fastestOf(runs, fn) {
+  let fastest = Infinity;
+  for (let i = 0; i < runs; i += 1) {
+    const start = performance.now();
+    fn();
+    fastest = Math.min(fastest, performance.now() - start);
+  }
+  return fastest;
+}
+
 describe('createPostSchema', () => {
   const textLimits = [
     ['postName', 100, 'Post name must be 100 characters or fewer.'],
@@ -287,16 +299,16 @@ describe('createPostSchema paragraph links', () => {
     assert.deepEqual(paragraphErrors(text), { 'body.0.text': URL_MESSAGE });
   });
 
-  // A regex re-scanning from every unmatched [ took ~770ms here and blocked the server.
+  // A regex re-scanning from every unmatched [ took ~770ms here and blocked the server: it fails
+  // all 5 runs, while the linear scan passes even on a busy machine.
   for (const unit of ['[', '[a](']) {
     it(`checks five paragraphs of repeated ${JSON.stringify(unit)} in under 50ms`, () => {
       const text = unit.repeat(10000 / unit.length);
       const body = Array(5).fill({ type: 'paragraph', text });
 
-      const start = performance.now();
-      fieldErrors(createPostSchema, createBody({ body }));
+      const ms = fastestOf(5, () => fieldErrors(createPostSchema, createBody({ body })));
 
-      assert.ok(performance.now() - start < 50);
+      assert.ok(ms < 50);
     });
   }
 

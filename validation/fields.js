@@ -118,7 +118,8 @@ function dimension(label) {
 // Optional on edit: existing items carry their id, new ones have none.
 const itemId = z.preprocess(blankToUndefined, z.string().optional());
 
-// The website a post or gallery is created for, or an upload is signed for.
+// The website a post, gallery or staff profile is created for, an ability is added to, or an
+// upload is signed for.
 const websiteId = z.preprocess(blankToUndefined, z.string({ error: 'Website is required.' }));
 
 // An email address is trimmed and lowercased before validation, so it is compared and stored
@@ -142,7 +143,7 @@ const optionalEmail = z
   .preprocess(toLowerEmail, z.email({ error: 'Enter a valid email address.' }).optional())
   .transform((value) => value ?? null);
 
-// An uploaded image's fields, the same in a post body and a gallery.
+// An uploaded image's fields, the same in a post body, a gallery and a staff profile.
 const imageShape = {
   src: httpsUrl('Image URL'),
   width: dimension('Width'),
@@ -206,11 +207,23 @@ const galleryImageShape = {
   mobileCrop: cropField(MOBILE_CROP_MESSAGE),
 };
 
-// A post's or gallery's status.
+// A gallery's images or a portfolio, each image in `shape` with its own crops checked, then the
+// crop rules across the list. With `minMessage`, an empty list is refused.
+function croppedImageList(shape, { listError, max, maxMessage, minMessage }) {
+  const image = z.object(shape, { error: 'Image is required.' }).superRefine(refineCrops);
+  const list = z.array(image, { error: listError });
+  const sized = (minMessage ? list.min(1, minMessage) : list).max(max, maxMessage);
+  // Only once every image passed its own checks, so the rules read crops that are whole.
+  return sized.superRefine(refineCropConsistency, {
+    when: (payload) => payload.issues.length === 0,
+  });
+}
+
+// A post's, gallery's or staff profile's status.
 const status = z.enum(['draft', 'published'], { error: 'Status must be draft or published.' });
 
-// The request message's body: where on the client website posts or a gallery should go. Line
-// breaks are kept.
+// The request message's body: where on the client website posts, staff profiles or a gallery
+// should go. Line breaks are kept.
 const requestNoteSchema = z.object({ requestNote: requiredText('Request note', 1000) });
 
 // Absent stays undefined, while null or blank becomes null: a field that can be cleared.
@@ -227,8 +240,8 @@ const isoInstant = z.iso
 // don't send it), while null or blank is null (cleared).
 const publishAt = z.preprocess(blankToNull, isoInstant.nullable().optional());
 
-// The body of a post's or gallery's Set publish date route: publishAt is required, as a date or
-// null to clear it.
+// The body of a post's, gallery's or staff profile's Set publish date route: publishAt is
+// required, as a date or null to clear it.
 const publishAtSchema = z.object({
   publishAt: z.preprocess(blankToNull, isoInstant.nullable()),
 });
@@ -292,8 +305,7 @@ module.exports = {
   cropField,
   fitsImage,
   sameShape,
-  refineCrops,
-  refineCropConsistency,
+  croppedImageList,
   pageShape,
   pageSchema,
   status,

@@ -14,13 +14,18 @@ const {
   assertPublishAtAllowed,
   requestNoteSchema,
 } = require('../../validation/fields');
-const { ownedWebsiteWhere, assertOwnImages, assertImagesInFolder } = require('../../lib/ownership');
+const {
+  ownedWebsiteWhere,
+  findOwnedContent,
+  assertOwnImages,
+  assertImagesInFolder,
+} = require('../../lib/ownership');
 const { assertNameAvailable } = require('../../lib/galleryNames');
 const { retryOnClash } = require('../../lib/retry');
 const { findFreeGallerySlug } = require('../../lib/slug');
-const { CROP_SELECT, toCropColumns, toCrop, imageCrops } = require('../../lib/galleryImages');
+const { IMAGE_SELECT, toImage, writeImages, imageCrops } = require('../../lib/galleryImages');
 const { AUDIT_ACTIONS, recordContentEvent } = require('../../lib/audit');
-const { toStatusData } = require('../../lib/status');
+const { toStatusData, toNewStatusData } = require('../../lib/status');
 const revalidate = require('../../services/revalidate');
 const createCrops = require('../../services/createCrops');
 const sendRequestEmail = require('../../services/requestEmail');
@@ -53,26 +58,8 @@ const GALLERY_SELECT = {
   createdAt: true,
   updatedAt: true,
   website: { select: { websiteName: true } },
-  images: {
-    orderBy: { position: 'asc' },
-    select: {
-      id: true,
-      src: true,
-      width: true,
-      height: true,
-      altText: true,
-      caption: true,
-      ...CROP_SELECT,
-    },
-  },
+  images: IMAGE_SELECT,
 };
-
-function findOwnedGallery(accountId, galleryId, select) {
-  return prisma.gallery.findFirst({
-    where: { id: galleryId, deletedAt: null, website: ownedWebsiteWhere(accountId) },
-    select,
-  });
-}
 
 // Prisma row (selected with GALLERY_SELECT) → the contract's Gallery shape.
 function toGallery(gallery) {
@@ -92,30 +79,8 @@ function toGallery(gallery) {
     publishedAt: gallery.publishedAt,
     createdAt: gallery.createdAt,
     updatedAt: gallery.updatedAt,
-    images: gallery.images.map((image) => ({
-      id: image.id,
-      src: image.src,
-      width: image.width,
-      height: image.height,
-      altText: image.altText,
-      caption: image.caption,
-      thumbnailCrop: toCrop(image, 'thumbnail'),
-      mobileCrop: toCrop(image, 'mobile'),
-    })),
+    images: gallery.images.map(toImage),
   };
-}
-
-// Writes a gallery's images inside a transaction, in list order: an image with an id is updated
-// (its position included), one without is inserted.
-async function writeImages(tx, galleryId, images) {
-  for (const [position, { id, thumbnailCrop, mobileCrop, ...image }] of images.entries()) {
-    const data = { ...image, position, ...toCropColumns({ thumbnailCrop, mobileCrop }) };
-    if (id) {
-      await tx.galleryImage.update({ where: { id }, data });
-      continue;
-    }
-    await tx.galleryImage.create({ data: { ...data, galleryId } });
-  }
 }
 
 // Gallery, then images, in one transaction: if any insert fails the whole create rolls back.
@@ -132,13 +97,11 @@ function createGallery(req, website, input) {
           slug: await findFreeGallerySlug(tx, website.id),
           title: input.title,
           copy: input.copy,
-          status: input.status,
-          publishAt: input.publishAt ?? null,
-          publishedAt: input.status === 'published' ? new Date() : null,
+          ...toNewStatusData(input.status, input.publishAt),
         },
         select: { id: true, websiteId: true },
       });
-      await writeImages(tx, created.id, input.images);
+      await writeImages(tx.galleryImage, { galleryId: created.id }, input.images);
       await recordContentEvent(tx, req, AUDIT_ACTIONS.GALLERY_CREATED, 'gallery', created);
       return tx.gallery.findUnique({ where: { id: created.id }, select: GALLERY_SELECT });
     },
@@ -190,7 +153,12 @@ router.post('/', async (req, res) => {
 
 // GET /api/siteOwner/galleries/:id — one gallery with its images.
 router.get('/:id', async (req, res) => {
-  const gallery = await findOwnedGallery(req.user.id, req.params.id, GALLERY_SELECT);
+  const gallery = await findOwnedContent(
+    prisma.gallery,
+    req.user.id,
+    req.params.id,
+    GALLERY_SELECT,
+  );
   if (!gallery) throw new ServerError(404, GALLERY_NOT_FOUND);
   res.json({ data: toGallery(gallery) });
 });
@@ -201,7 +169,7 @@ router.get('/:id', async (req, res) => {
 router.patch('/:id', async (req, res) => {
   const input = validate(updateGallerySchema, req.body ?? {});
 
-  const gallery = await findOwnedGallery(req.user.id, req.params.id, {
+  const gallery = await findOwnedContent(prisma.gallery, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
     status: true,
@@ -232,7 +200,7 @@ router.patch('/:id', async (req, res) => {
     await tx.galleryImage.deleteMany({
       where: { galleryId: gallery.id, id: { notIn: keptImageIds } },
     });
-    await writeImages(tx, gallery.id, input.images);
+    await writeImages(tx.galleryImage, { galleryId: gallery.id }, input.images);
     await recordContentEvent(tx, req, AUDIT_ACTIONS.GALLERY_UPDATED, 'gallery', gallery);
     return tx.gallery.findUnique({ where: { id: gallery.id }, select: GALLERY_SELECT });
   });
@@ -251,7 +219,7 @@ router.patch('/:id', async (req, res) => {
 router.patch('/:id/status', async (req, res) => {
   const { status } = validate(galleryStatusSchema, req.body ?? {});
 
-  const gallery = await findOwnedGallery(req.user.id, req.params.id, {
+  const gallery = await findOwnedContent(prisma.gallery, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
     status: true,
@@ -278,7 +246,7 @@ router.patch('/:id/status', async (req, res) => {
 router.patch('/:id/publishAt', async (req, res) => {
   const input = validate(publishAtSchema, req.body ?? {});
 
-  const gallery = await findOwnedGallery(req.user.id, req.params.id, {
+  const gallery = await findOwnedContent(prisma.gallery, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
     status: true,
@@ -305,7 +273,12 @@ router.patch('/:id/publishAt', async (req, res) => {
 router.post('/:id/request', async (req, res) => {
   const input = validate(requestNoteSchema, req.body ?? {});
 
-  const gallery = await findOwnedGallery(req.user.id, req.params.id, REQUEST_CHECK_SELECT);
+  const gallery = await findOwnedContent(
+    prisma.gallery,
+    req.user.id,
+    req.params.id,
+    REQUEST_CHECK_SELECT,
+  );
   if (!gallery) throw new ServerError(404, GALLERY_NOT_FOUND);
   if (gallery.requestedAt) throw new ServerError(409, ALREADY_REQUESTED);
 
@@ -326,7 +299,12 @@ router.post('/:id/request', async (req, res) => {
 router.patch('/:id/request', async (req, res) => {
   const input = validate(requestNoteSchema, req.body ?? {});
 
-  const gallery = await findOwnedGallery(req.user.id, req.params.id, REQUEST_CHECK_SELECT);
+  const gallery = await findOwnedContent(
+    prisma.gallery,
+    req.user.id,
+    req.params.id,
+    REQUEST_CHECK_SELECT,
+  );
   if (!gallery) throw new ServerError(404, GALLERY_NOT_FOUND);
   if (!gallery.requestedAt) throw new ServerError(409, NOT_REQUESTED);
 
@@ -349,7 +327,7 @@ router.patch('/:id/request', async (req, res) => {
 // from the site owner's view and the client website but stays in the database. The upload cleanup
 // deletes its images 30 days later (services/sweepUploads.js).
 router.delete('/:id', async (req, res) => {
-  const gallery = await findOwnedGallery(req.user.id, req.params.id, {
+  const gallery = await findOwnedContent(prisma.gallery, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
   });

@@ -1,7 +1,8 @@
 // Emails a contact form inquiry to the admin and a fixed confirmation to its sender, through
 // lib/resend.js. Fire-and-forget: it never rejects, and sends nothing without RESEND_API_KEY.
 const prisma = require('../prisma');
-const { failureReason, isEmailOn, sendEmail } = require('../lib/resend');
+const { isEmailOn, sendEmail } = require('../lib/resend');
+const { failureReason } = require('../lib/errorLog');
 const {
   composePage,
   detailRow,
