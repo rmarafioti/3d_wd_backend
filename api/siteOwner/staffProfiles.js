@@ -12,25 +12,28 @@ const {
   staffProfileOrderSchema,
 } = require('../../validation/staffProfile');
 const { publishAtSchema, assertPublishAtAllowed } = require('../../validation/fields');
-const { ownedWebsiteWhere, assertOwnImages, assertImagesInFolder } = require('../../lib/ownership');
+const {
+  ownedWebsiteWhere,
+  findOwnedContent,
+  assertOwnImages,
+  assertImagesInFolder,
+} = require('../../lib/ownership');
 const { retryOnClash } = require('../../lib/retry');
 const { findFreeSlug } = require('../../lib/slug');
-const { toCropColumns, toCrop } = require('../../lib/galleryImages');
+const { IMAGE_SELECT, toImage, writeImages } = require('../../lib/galleryImages');
 const {
   PHOTO_SELECT,
   STAFF_PROFILE_SUMMARY_SELECT,
-  PORTFOLIO_SELECT,
   LINKS_SELECT,
   assertPhotoFrame,
   assertRoomForProfile,
   nextPosition,
   toPhotoColumns,
   toPhoto,
-  toStaffProfileSummary,
   staffProfileCrops,
 } = require('../../lib/staffProfiles');
 const { AUDIT_ACTIONS, recordAuditEvent, recordContentEvent } = require('../../lib/audit');
-const { toStatusData } = require('../../lib/status');
+const { toStatusData, toNewStatusData } = require('../../lib/status');
 const revalidate = require('../../services/revalidate');
 const createCrops = require('../../services/createCrops');
 
@@ -57,7 +60,7 @@ const STAFF_PROFILE_SELECT = {
   updatedAt: true,
   website: { select: { websiteName: true } },
   links: LINKS_SELECT,
-  portfolio: PORTFOLIO_SELECT,
+  portfolio: IMAGE_SELECT,
 };
 
 // The website's Staff Profiles ability, for its frame. Removed, it is as if never added.
@@ -65,13 +68,6 @@ const STAFF_PROFILES_ABILITY = {
   where: { kind: 'staffProfiles', removedAt: null },
   select: { frame: true },
 };
-
-function findOwnedStaffProfile(accountId, staffProfileId, select) {
-  return prisma.staffProfile.findFirst({
-    where: { id: staffProfileId, deletedAt: null, website: ownedWebsiteWhere(accountId) },
-    select,
-  });
-}
 
 // Prisma row (selected with STAFF_PROFILE_SELECT) → the contract's StaffProfile shape.
 function toStaffProfile(profile) {
@@ -91,16 +87,7 @@ function toStaffProfile(profile) {
     publishedAt: profile.publishedAt,
     createdAt: profile.createdAt,
     updatedAt: profile.updatedAt,
-    portfolio: profile.portfolio.map((image) => ({
-      id: image.id,
-      src: image.src,
-      width: image.width,
-      height: image.height,
-      altText: image.altText,
-      caption: image.caption,
-      thumbnailCrop: toCrop(image, 'thumbnail'),
-      mobileCrop: toCrop(image, 'mobile'),
-    })),
+    portfolio: profile.portfolio.map(toImage),
   };
 }
 
@@ -125,19 +112,6 @@ async function writeLinks(tx, staffProfileId, links) {
   });
 }
 
-// Writes a profile's portfolio inside a transaction, in list order: an image with an id is updated
-// (its position included), one without is inserted.
-async function writePortfolio(tx, staffProfileId, images) {
-  for (const [position, { id, thumbnailCrop, mobileCrop, ...image }] of images.entries()) {
-    const data = { ...image, position, ...toCropColumns({ thumbnailCrop, mobileCrop }) };
-    if (id) {
-      await tx.portfolioImage.update({ where: { id }, data });
-      continue;
-    }
-    await tx.portfolioImage.create({ data: { ...data, staffProfileId } });
-  }
-}
-
 // Inserts one profile with its links, portfolio and audit event at `position`, inside the
 // caller's transaction. Its slug is drawn here, so it sees the profiles inserted before it.
 async function insertStaffProfile(tx, req, websiteId, input, position) {
@@ -147,14 +121,12 @@ async function insertStaffProfile(tx, req, websiteId, input, position) {
       slug: await findFreeSlug(tx.staffProfile, websiteId, input.name),
       position,
       ...toProfileData(input),
-      publishAt: input.publishAt ?? null,
-      status: input.status,
-      publishedAt: input.status === 'published' ? new Date() : null,
+      ...toNewStatusData(input.status, input.publishAt),
     },
     select: { id: true, websiteId: true },
   });
   await writeLinks(tx, created.id, input.links);
-  await writePortfolio(tx, created.id, input.portfolio);
+  await writeImages(tx.portfolioImage, { staffProfileId: created.id }, input.portfolio);
   await recordContentEvent(tx, req, AUDIT_ACTIONS.STAFF_PROFILE_CREATED, 'staffProfile', created);
   return created.id;
 }
@@ -186,7 +158,7 @@ function createStaffProfiles(req, websiteId, profiles) {
 // theirs, 403 without the ability. Then every photo's crop has the frame's shape (its message on
 // photo.crop, or on profiles.N.photo.crop when `listPath` names the list) and every image is in the
 // website's folder.
-async function findWebsiteForCreate(req, websiteId, profiles, listPath = '') {
+async function assertWebsiteForCreate(req, websiteId, profiles, listPath = '') {
   const website = await prisma.website.findFirst({
     where: { id: websiteId, ...ownedWebsiteWhere(req.user.id) },
     select: { id: true, mediaFolder: true, abilities: STAFF_PROFILES_ABILITY },
@@ -207,7 +179,7 @@ async function findWebsiteForCreate(req, websiteId, profiles, listPath = '') {
 router.post('/', async (req, res) => {
   const input = validate(createStaffProfileSchema, req.body ?? {});
 
-  const website = await findWebsiteForCreate(req, input.websiteId, [input]);
+  const website = await assertWebsiteForCreate(req, input.websiteId, [input]);
   const [profile] = await retryOnClash(() => createStaffProfiles(req, website.id, [input]));
 
   const data = toStaffProfile(profile);
@@ -228,7 +200,7 @@ router.post('/batch', async (req, res) => {
     req.body ?? {},
   );
 
-  const website = await findWebsiteForCreate(req, websiteId, profiles, 'profiles');
+  const website = await assertWebsiteForCreate(req, websiteId, profiles, 'profiles');
   const withStatus = profiles.map((profile) => ({ ...profile, status, publishAt }));
   const created = await retryOnClash(() => createStaffProfiles(req, website.id, withStatus));
 
@@ -276,14 +248,19 @@ router.patch('/order', async (req, res) => {
     });
   });
 
-  res.json({ data: profiles.map(toStaffProfileSummary) });
+  res.json({ data: profiles });
   // The whole team page changes, so the ability's pages are revalidated, not one profile's.
   revalidate(website.id, { ability: 'staffProfiles' });
 });
 
 // GET /api/siteOwner/staffProfiles/:id — one staff profile with its links and portfolio.
 router.get('/:id', async (req, res) => {
-  const profile = await findOwnedStaffProfile(req.user.id, req.params.id, STAFF_PROFILE_SELECT);
+  const profile = await findOwnedContent(
+    prisma.staffProfile,
+    req.user.id,
+    req.params.id,
+    STAFF_PROFILE_SELECT,
+  );
   if (!profile) throw new ServerError(404, STAFF_PROFILE_NOT_FOUND);
   res.json({ data: toStaffProfile(profile) });
 });
@@ -294,7 +271,7 @@ router.get('/:id', async (req, res) => {
 router.patch('/:id', async (req, res) => {
   const input = validate(updateStaffProfileSchema, req.body ?? {});
 
-  const profile = await findOwnedStaffProfile(req.user.id, req.params.id, {
+  const profile = await findOwnedContent(prisma.staffProfile, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
     status: true,
@@ -317,7 +294,7 @@ router.patch('/:id', async (req, res) => {
   const keptImageIds = input.portfolio.filter((image) => image.id).map((image) => image.id);
 
   // The links are replaced, portfolio images missing from the list are deleted, then
-  // writePortfolio updates the kept ones in their new order and inserts the new ones. If any part
+  // writeImages updates the kept ones in their new order and inserts the new ones. If any part
   // fails, nothing is changed.
   const updated = await prisma.$transaction(async (tx) => {
     await tx.staffProfile.update({ where: { id: profile.id }, data: toProfileData(input) });
@@ -326,7 +303,7 @@ router.patch('/:id', async (req, res) => {
     await tx.portfolioImage.deleteMany({
       where: { staffProfileId: profile.id, id: { notIn: keptImageIds } },
     });
-    await writePortfolio(tx, profile.id, input.portfolio);
+    await writeImages(tx.portfolioImage, { staffProfileId: profile.id }, input.portfolio);
     await recordContentEvent(tx, req, AUDIT_ACTIONS.STAFF_PROFILE_UPDATED, 'staffProfile', profile);
     return tx.staffProfile.findUnique({ where: { id: profile.id }, select: STAFF_PROFILE_SELECT });
   });
@@ -345,7 +322,7 @@ router.patch('/:id', async (req, res) => {
 router.patch('/:id/status', async (req, res) => {
   const { status } = validate(staffProfileStatusSchema, req.body ?? {});
 
-  const profile = await findOwnedStaffProfile(req.user.id, req.params.id, {
+  const profile = await findOwnedContent(prisma.staffProfile, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
     status: true,
@@ -374,7 +351,7 @@ router.patch('/:id/status', async (req, res) => {
 router.patch('/:id/publishAt', async (req, res) => {
   const input = validate(publishAtSchema, req.body ?? {});
 
-  const profile = await findOwnedStaffProfile(req.user.id, req.params.id, {
+  const profile = await findOwnedContent(prisma.staffProfile, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
     status: true,
@@ -400,7 +377,7 @@ router.patch('/:id/publishAt', async (req, res) => {
 // main photo and portfolio leave the client website together but stay in the database. The upload
 // cleanup deletes its images 30 days later (services/sweepUploads.js).
 router.delete('/:id', async (req, res) => {
-  const profile = await findOwnedStaffProfile(req.user.id, req.params.id, {
+  const profile = await findOwnedContent(prisma.staffProfile, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
   });

@@ -2,6 +2,7 @@
 // website is revalidated, so a client website's first visitor finds them made. Never rejects.
 const { createDerived, cropTransformation, publicIdFromSrc } = require('../lib/cloudinary');
 const { reportWarning } = require('../lib/sentry');
+const { failureReason } = require('../lib/errorLog');
 
 // Images whose crops are made at the same time. A batch of staff profiles can send over 100.
 const CONCURRENCY = 4;
@@ -33,7 +34,7 @@ async function createCrops(websiteId, images) {
         // A timeout (TimeoutError), a network failure (TypeError: fetch failed) or the status
         // Cloudinary answered. Never the src, the request or its signature.
         failed += 1;
-        cropsFailed(websiteId, `${err.name}: ${err.message}`);
+        cropsFailed(websiteId, failureReason(err));
       }
     }
   }

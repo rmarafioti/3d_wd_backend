@@ -11,12 +11,11 @@ const {
 const { toDateOnly } = require('../../lib/dates');
 const { toBody } = require('../../lib/postBody');
 const { ServerError } = require('../../errors');
-const { CROP_SELECT, toPublicImage } = require('../../lib/galleryImages');
+const { CROP_SELECT, IMAGE_SELECT, toPublicImage } = require('../../lib/galleryImages');
 const {
   DEFAULT_EMAIL_TEXT,
   PHOTO_SELECT,
   LINKS_SELECT,
-  PORTFOLIO_SELECT,
   toPublicPhoto,
 } = require('../../lib/staffProfiles');
 const { validate } = require('../../validation/validate');
@@ -170,7 +169,7 @@ router.get('/staffProfiles/:slug', async (req, res) => {
       createdAt: true,
       updatedAt: true,
       links: LINKS_SELECT,
-      portfolio: PORTFOLIO_SELECT,
+      portfolio: IMAGE_SELECT,
     },
   });
   if (!profile) throw new ServerError(404, STAFF_PROFILE_NOT_FOUND);

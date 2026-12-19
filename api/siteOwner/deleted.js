@@ -30,67 +30,42 @@ const router = express.Router();
 
 const WEBSITE_NAME_SELECT = { select: { websiteName: true } };
 
+// A post's, gallery's or staff profile's source: its name is read from `nameField`, and it names
+// its website.
+function contentSource(type, model, where, nameField) {
+  return deletedSource({
+    type,
+    model,
+    where,
+    select: {
+      id: true,
+      [nameField]: true,
+      websiteId: true,
+      deletedAt: true,
+      website: WEBSITE_NAME_SELECT,
+    },
+    toItem: (item) => ({
+      id: item.id,
+      name: item[nameField],
+      websiteId: item.websiteId,
+      websiteName: item.website.websiteName,
+      deletedAt: item.deletedAt,
+    }),
+  });
+}
+
 // Each type's sources for one account. A post, gallery or staff profile names its website; mail
 // has none.
 function siteOwnerSources(accountId) {
   return [
-    deletedSource({
-      type: 'post',
-      model: prisma.post,
-      where: restorablePostWhere(accountId),
-      select: {
-        id: true,
-        postName: true,
-        websiteId: true,
-        deletedAt: true,
-        website: WEBSITE_NAME_SELECT,
-      },
-      toItem: (post) => ({
-        id: post.id,
-        name: post.postName,
-        websiteId: post.websiteId,
-        websiteName: post.website.websiteName,
-        deletedAt: post.deletedAt,
-      }),
-    }),
-    deletedSource({
-      type: 'gallery',
-      model: prisma.gallery,
-      where: restorableGalleryWhere(accountId),
-      select: {
-        id: true,
-        galleryName: true,
-        websiteId: true,
-        deletedAt: true,
-        website: WEBSITE_NAME_SELECT,
-      },
-      toItem: (gallery) => ({
-        id: gallery.id,
-        name: gallery.galleryName,
-        websiteId: gallery.websiteId,
-        websiteName: gallery.website.websiteName,
-        deletedAt: gallery.deletedAt,
-      }),
-    }),
-    deletedSource({
-      type: 'staffProfile',
-      model: prisma.staffProfile,
-      where: restorableStaffProfileWhere(accountId),
-      select: {
-        id: true,
-        name: true,
-        websiteId: true,
-        deletedAt: true,
-        website: WEBSITE_NAME_SELECT,
-      },
-      toItem: (profile) => ({
-        id: profile.id,
-        name: profile.name,
-        websiteId: profile.websiteId,
-        websiteName: profile.website.websiteName,
-        deletedAt: profile.deletedAt,
-      }),
-    }),
+    contentSource('post', prisma.post, restorablePostWhere(accountId), 'postName'),
+    contentSource('gallery', prisma.gallery, restorableGalleryWhere(accountId), 'galleryName'),
+    contentSource(
+      'staffProfile',
+      prisma.staffProfile,
+      restorableStaffProfileWhere(accountId),
+      'name',
+    ),
     // An update is restored by its notification id, as it is read, so that is its id here.
     deletedSource({
       type: 'update',

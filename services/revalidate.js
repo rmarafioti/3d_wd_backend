@@ -3,6 +3,7 @@
 const prisma = require('../prisma');
 const { decryptSecret } = require('../lib/crypto');
 const { reportWarning } = require('../lib/sentry');
+const { failureReason } = require('../lib/errorLog');
 
 const TIMEOUT_MS = 5000;
 
@@ -35,8 +36,8 @@ async function revalidate(websiteId, changed) {
     if (!response.ok) revalidationFailed(website.id, `HTTP ${response.status}`);
   } catch (err) {
     // Timeout (TimeoutError), network failure (TypeError: fetch failed) or a database/decrypt
-    // error. Only the error's name and message are logged, never the secret or the headers.
-    revalidationFailed(websiteId, `${err.name}: ${err.message}`);
+    // error, logged by failureReason: never the secret, the headers or a query's values.
+    revalidationFailed(websiteId, failureReason(err));
   }
 }
 

@@ -1,19 +1,19 @@
 // Emails the admin (lib/resend.js) when a site owner sends or edits a request message.
 // Fire-and-forget: it never rejects, and nothing is sent while RESEND_API_KEY is empty.
 const prisma = require('../prisma');
-const { failureReason, isEmailOn, sendEmail } = require('../lib/resend');
+const { isEmailOn, sendEmail } = require('../lib/resend');
+const { failureReason } = require('../lib/errorLog');
 const { reportWarning } = require('../lib/sentry');
 
 const DASHBOARD_URL = 'https://3dwebdev.com/admin';
+// What each ability is called in the email. A gallery is named by its own name instead.
+const ABILITY_LABELS = { posts: 'Posts', staffProfiles: 'Staff Profiles' };
 
 function emailFailed(websiteId, reason) {
   const message = `Request email failed for website ${websiteId}: ${reason}`;
   console.error(message);
   reportWarning(message, ['request-email', websiteId]);
 }
-
-// What each ability placed on the ability is called in the email.
-const ABILITY_LABELS = { posts: 'Posts', staffProfiles: 'Staff Profiles' };
 
 // What the message is about and its note: the posts or staff profiles ability's, or one gallery's.
 async function findRequest({ abilityId, galleryId }) {
@@ -50,8 +50,8 @@ function composeEmail({ siteOwnerName, websiteName, label, note, isUpdate }) {
   return { subject, text };
 }
 
-// `request` is { siteOwnerId, abilityId } for posts or { siteOwnerId, galleryId } for a gallery,
-// and `isUpdate` is true when an earlier message was edited.
+// `request` is { siteOwnerId, abilityId } for posts or staff profiles, or
+// { siteOwnerId, galleryId } for a gallery. `isUpdate` is true when an earlier message was edited.
 async function sendRequestEmail(websiteId, { siteOwnerId, abilityId, galleryId, isUpdate }) {
   if (!isEmailOn()) return;
   try {

@@ -14,6 +14,7 @@ const { toBody } = require('../../lib/postBody');
 const { signUpload, uploadSubfolder } = require('../../lib/cloudinary');
 const {
   ownedWebsiteWhere,
+  findOwnedContent,
   restorablePostWhere,
   assertOwnImages,
   assertImagesInFolder,
@@ -27,7 +28,7 @@ const { restorableUntil } = require('../../lib/retention');
 const { restorePost } = require('../../lib/restore');
 const { retryOnClash } = require('../../lib/retry');
 const { findFreeSlug, assertSlugAvailable } = require('../../lib/slug');
-const { toStatusData } = require('../../lib/status');
+const { toStatusData, toNewStatusData } = require('../../lib/status');
 const revalidate = require('../../services/revalidate');
 const galleries = require('./galleries');
 const staffProfiles = require('./staffProfiles');
@@ -72,13 +73,6 @@ const POST_SELECT = {
     },
   },
 };
-
-function findOwnedPost(accountId, postId, select) {
-  return prisma.post.findFirst({
-    where: { id: postId, deletedAt: null, website: ownedWebsiteWhere(accountId) },
-    select,
-  });
-}
 
 // Prisma row (selected with POST_SELECT) → the contract's Post shape.
 function toPost(post) {
@@ -222,9 +216,7 @@ router.post('/posts', async (req, res) => {
           header: input.header,
           subHeader: input.subHeader,
           postDate: fromDateOnly(input.postDate),
-          status: input.status,
-          publishAt: input.publishAt ?? null,
-          publishedAt: input.status === 'published' ? new Date() : null,
+          ...toNewStatusData(input.status, input.publishAt),
         },
         select: { id: true },
       });
@@ -271,7 +263,7 @@ router.get('/posts/deleted', async (req, res) => {
 
 // GET /api/siteOwner/posts/:id — one post with its body.
 router.get('/posts/:id', async (req, res) => {
-  const post = await findOwnedPost(req.user.id, req.params.id, POST_SELECT);
+  const post = await findOwnedContent(prisma.post, req.user.id, req.params.id, POST_SELECT);
   if (!post) throw new ServerError(404, POST_NOT_FOUND);
   res.json({ data: toPost(post) });
 });
@@ -281,7 +273,7 @@ router.get('/posts/:id', async (req, res) => {
 router.patch('/posts/:id', async (req, res) => {
   const input = validate(updatePostSchema, req.body ?? {});
 
-  const post = await findOwnedPost(req.user.id, req.params.id, {
+  const post = await findOwnedContent(prisma.post, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
     status: true,
@@ -329,7 +321,7 @@ router.patch('/posts/:id', async (req, res) => {
 router.patch('/posts/:id/status', async (req, res) => {
   const { status } = validate(postStatusSchema, req.body ?? {});
 
-  const post = await findOwnedPost(req.user.id, req.params.id, {
+  const post = await findOwnedContent(prisma.post, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
     status: true,
@@ -356,7 +348,7 @@ router.patch('/posts/:id/status', async (req, res) => {
 router.patch('/posts/:id/publishAt', async (req, res) => {
   const input = validate(publishAtSchema, req.body ?? {});
 
-  const post = await findOwnedPost(req.user.id, req.params.id, {
+  const post = await findOwnedContent(prisma.post, req.user.id, req.params.id, {
     id: true,
     websiteId: true,
     status: true,
@@ -382,7 +374,10 @@ router.patch('/posts/:id/publishAt', async (req, res) => {
 // site owner's view and the client website but stays in the database. It can be restored for 30
 // days; then the upload cleanup deletes its images (services/sweepUploads.js).
 router.delete('/posts/:id', async (req, res) => {
-  const post = await findOwnedPost(req.user.id, req.params.id, { id: true, websiteId: true });
+  const post = await findOwnedContent(prisma.post, req.user.id, req.params.id, {
+    id: true,
+    websiteId: true,
+  });
   if (!post) throw new ServerError(404, POST_NOT_FOUND);
 
   await prisma.$transaction(async (tx) => {

@@ -2,19 +2,16 @@
 // crops:create` (docs/setup.md → Gallery crops). Reads the database, never writes it.
 const prisma = require('../prisma');
 const createCrops = require('./createCrops');
-const { CROP_SELECT, toCrop, imageCrops } = require('../lib/galleryImages');
+const { IMAGE_SELECT, toImage, imageCrops } = require('../lib/galleryImages');
 const { PHOTO_SELECT, toPhoto } = require('../lib/staffProfiles');
 
 // Kept items, drafts included, of an active website: the crops a client website can show.
 const ON_ACTIVE_WEBSITE = { deletedAt: null, website: { active: true } };
 const HAS_CROP = { OR: [{ thumbnailX: { not: null } }, { mobileX: { not: null } }] };
-const IMAGE_SELECT = { src: true, ...CROP_SELECT };
 
 // A gallery or portfolio image row → its src with its crops.
 function rowCrops(row) {
-  const [image] = imageCrops([
-    { src: row.src, thumbnailCrop: toCrop(row, 'thumbnail'), mobileCrop: toCrop(row, 'mobile') },
-  ]);
+  const [image] = imageCrops([toImage(row)]);
   return image;
 }
 
@@ -24,11 +21,11 @@ async function createStoredCrops() {
   const [galleryImages, portfolioImages, photos] = await Promise.all([
     prisma.galleryImage.findMany({
       where: { ...HAS_CROP, gallery: ON_ACTIVE_WEBSITE },
-      select: { ...IMAGE_SELECT, gallery: { select: { websiteId: true } } },
+      select: { ...IMAGE_SELECT.select, gallery: { select: { websiteId: true } } },
     }),
     prisma.portfolioImage.findMany({
       where: { ...HAS_CROP, staffProfile: ON_ACTIVE_WEBSITE },
-      select: { ...IMAGE_SELECT, staffProfile: { select: { websiteId: true } } },
+      select: { ...IMAGE_SELECT.select, staffProfile: { select: { websiteId: true } } },
     }),
     prisma.staffProfile.findMany({
       where: { ...ON_ACTIVE_WEBSITE, photoSrc: { not: null } },

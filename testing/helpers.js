@@ -164,7 +164,7 @@ function createGallery(website, { images = [], ...overrides } = {}) {
 
 // Creates a staff profile with its links ({ text, url }) and portfolio (rows of portfolio_image's
 // columns, without staffProfileId and position), in list order. The slug is unique and the profile
-// goes after any created before it, unless either is passed. Returns it with links and portfolio.
+// goes after any created before it, unless either is passed. Returns it with its portfolio.
 function createStaffProfile(website, { links = [], portfolio = [], ...overrides } = {}) {
   return prisma.$transaction(async (tx) => {
     const n = unique();

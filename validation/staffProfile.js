@@ -12,8 +12,7 @@ const {
   galleryImageShape,
   cropField,
   fitsImage,
-  refineCrops,
-  refineCropConsistency,
+  croppedImageList,
   status,
   publishAt,
   refinePublishAt,
@@ -57,15 +56,11 @@ const links = z
   .default([]);
 
 function portfolio(shape) {
-  const image = z.object(shape, { error: 'Image is required.' }).superRefine(refineCrops);
-  return (
-    z
-      .array(image, { error: 'Portfolio must be a list.' })
-      .max(MAX_PORTFOLIO_IMAGES, `A portfolio can have at most ${MAX_PORTFOLIO_IMAGES} images.`)
-      // Only once every image passed its own checks, so the rules read crops that are whole.
-      .superRefine(refineCropConsistency, { when: (payload) => payload.issues.length === 0 })
-      .default([])
-  );
+  return croppedImageList(shape, {
+    listError: 'Portfolio must be a list.',
+    max: MAX_PORTFOLIO_IMAGES,
+    maxMessage: `A portfolio can have at most ${MAX_PORTFOLIO_IMAGES} images.`,
+  }).default([]);
 }
 
 // Only the name is required: a profile may have any of the other parts, or none.
