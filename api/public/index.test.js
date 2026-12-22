@@ -41,6 +41,13 @@ function fetchPosts(apiKey) {
   return request(app).get('/api/public/posts').set('Authorization', `Bearer ${apiKey}`);
 }
 
+// Spends a website's whole burst of 100 content requests, each answered 200.
+async function spendBurst(apiKey) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    assert.equal((await fetchPosts(apiKey)).status, 200);
+  }
+}
+
 describe('GET /api/public/posts', () => {
   it("returns the website's published, undeleted posts, newest first, as PublicPost with its slug, without postName", async () => {
     const { website, apiKey } = await createWebsite();
@@ -132,9 +139,23 @@ describe('GET /api/public/posts', () => {
     assert.deepEqual(res.body, INVALID_KEY);
   });
 
-  it('returns 429 for the 31st request from one website within a minute, per website', async () => {
+  it('answers a burst of 100 requests from one website, then 429, per website', async () => {
     const { apiKey } = await createWebsite();
     const other = await createWebsite();
+    await spendBurst(apiKey);
+
+    const res = await fetchPosts(apiKey);
+
+    assert.equal(res.status, 429);
+    assert.deepEqual(res.body, TOO_MANY_REQUESTS);
+    assert.equal((await fetchPosts(other.apiKey)).status, 200);
+  });
+
+  it('holds a website to 30 requests a minute after its burst', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const { apiKey } = await createWebsite();
+    await spendBurst(apiKey);
+    t.mock.timers.tick(60 * 1000);
     for (let attempt = 0; attempt < 30; attempt += 1) {
       assert.equal((await fetchPosts(apiKey)).status, 200);
     }
@@ -142,8 +163,20 @@ describe('GET /api/public/posts', () => {
     const res = await fetchPosts(apiKey);
 
     assert.equal(res.status, 429);
-    assert.deepEqual(res.body, TOO_MANY_REQUESTS);
-    assert.equal((await fetchPosts(other.apiKey)).status, 200);
+  });
+
+  it('spends no token on a refused request', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const { apiKey } = await createWebsite();
+    await spendBurst(apiKey);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      assert.equal((await fetchPosts(apiKey)).status, 429);
+    }
+    t.mock.timers.tick(2 * 1000);
+
+    const res = await fetchPosts(apiKey);
+
+    assert.equal(res.status, 200);
   });
 
   it('returns 429 for the 11th refused key from one address within a minute', async () => {
@@ -267,9 +300,7 @@ describe('GET /api/public/galleries/:slug', () => {
   it('shares the per website limit with the posts route', async () => {
     const { website, apiKey } = await createWebsite();
     await createGallery(website, { slug: 'interior' });
-    for (let attempt = 0; attempt < 30; attempt += 1) {
-      assert.equal((await fetchPosts(apiKey)).status, 200);
-    }
+    await spendBurst(apiKey);
 
     const res = await fetchGallery(apiKey, 'interior');
 

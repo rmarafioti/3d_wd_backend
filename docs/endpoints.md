@@ -403,17 +403,17 @@ Per-router guards:
 
 Rate limits (`lib/rateLimit.js`, express-rate-limit, in-memory per instance). Over a limit → `429` "Too many requests. Please try again later.", with the standard `RateLimit` and `RateLimit-Policy` headers. The numbers are a few times real use of each route, to be tuned from the audit log after launch:
 
-| Route                                                                                          | Limit         | Keyed by   |
-| ---------------------------------------------------------------------------------------------- | ------------- | ---------- |
-| `POST /api/auth/login`                                                                         | 5 per 15 min  | IP         |
-| `GET /api/public/*`, valid key                                                                 | 30 per minute | website    |
-| `/api/public/*`, refused key                                                                   | 10 per minute | IP         |
-| `POST /api/siteOwner/uploads/sign`                                                             | 10 per 15 min | site owner |
-| `POST /api/siteOwner/threads` and `POST /api/siteOwner/threads/:id/messages`, counted together | 20 per 15 min | site owner |
-| `POST /api/contact`                                                                            | 5 per hour    | IP         |
-| `POST /api/public/contact`                                                                     | 20 per hour   | website    |
+| Route                                                                                          | Limit                           | Keyed by   |
+| ---------------------------------------------------------------------------------------------- | ------------------------------- | ---------- |
+| `POST /api/auth/login`                                                                         | 5 per 15 min                    | IP         |
+| `GET /api/public/*`, valid key                                                                 | 100 at once, then 30 per minute | website    |
+| `/api/public/*`, refused key                                                                   | 10 per minute                   | IP         |
+| `POST /api/siteOwner/uploads/sign`                                                             | 10 per 15 min                   | site owner |
+| `POST /api/siteOwner/threads` and `POST /api/siteOwner/threads/:id/messages`, counted together | 20 per 15 min                   | site owner |
+| `POST /api/contact`                                                                            | 5 per hour                      | IP         |
+| `POST /api/public/contact`                                                                     | 20 per hour                     | website    |
 
-The public valid-key limit counts the public `GET` routes together (posts, galleries and staff profiles) and is keyed by website, not IP, because client websites on Vercel share outgoing IP addresses. The refused-key limit counts only `requireApiKey`'s 401s, so a website's valid calls never use it up.
+The public valid-key limit counts the public `GET` routes together (posts, galleries and staff profiles) and is keyed by website, not IP, because client websites on Vercel share outgoing IP addresses. It is a token bucket: a website may spend 100 requests at once, refilled at 30 a minute (one every 2 seconds), because a client website's build prerenders its pages in parallel workers that each fetch the same content; a refused request spends nothing. Its `RateLimit-Policy` is `q=100; w=200`, the 200 seconds the bucket takes to refill. The refused-key limit counts only `requireApiKey`'s 401s, so a website's valid calls never use it up.
 
 `requireAuth`: reads the `session` cookie, verifies the JWT (`lib/jwt.js`), then loads the account by `sub`. If the cookie is missing, the JWT is invalid/expired, its `sv` doesn't match the account's `sessionVersion` (ended by a logout), or the account no longer exists or is inactive → clear the cookie and return `401` "Your session expired, please sign in again." Otherwise sets `req.user = { id, name, email, role }`. Clearing the cookie on a bad token matters: the frontend `proxy.js` redirects on cookie _presence_, so a dead cookie must not be left behind.
 

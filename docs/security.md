@@ -29,6 +29,7 @@ The goal is to be ready for a SOC 2 audit if the business grows into needing one
 The numbers and routes are in `docs/endpoints.md` → Middleware Stack. They are a few times what real use of each route looks like, not a published standard, and each is one line in `lib/rateLimit.js`. After launch, compare them with the audit log and tune them.
 
 - Counts are in memory, per instance. A shared store is needed before running more than one instance (`docs/scaling.md` §7).
+- The public content routes allow a burst: 100 requests at once per website, then 30 a minute (a token bucket), so a client website's build, which fetches from parallel workers, gets through. A leaked key reads a little more at once, but only published content, and is held to the same sustained rate.
 - A website's contact form is counted per website, not per visitor: its caller is the website's server, so every visitor arrives from the same address. The cap bounds what a bot that gets past the website's honeypot can send one site owner, and the emails it costs.
 - The client's address comes through two trusted proxies, Cloudflare and then Render's load balancer (`app.set('trust proxy', 2)`, `docs/endpoints.md` → Middleware Stack). The count matters: with 1, every request looks like it comes from a Cloudflare address, so visitors would share one limit and the audit log would record Cloudflare. Check that the `ip` in a fresh `audit_event` row is your real address after each first deploy and after any change to Render's network (`docs/deploy.md`).
 

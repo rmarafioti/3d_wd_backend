@@ -57,6 +57,7 @@
     "@prisma/engines@7.10.1": true
   },
   "overrides": {
-    "effect": "3.22.5"
+    "effect": "3.22.5",
+    "mysql2": "3.25.0"
   }
 }
