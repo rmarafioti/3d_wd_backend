@@ -431,6 +431,7 @@ Ref: website_inquiry.website_id > website.id
 - Local Postgres (docker-compose) runs on host port **5433**, because a native Postgres already uses 5432.
 - npm 11 (Node 24) runs a dependency's install scripts only once they are approved. Prisma's two (`prisma`, `@prisma/engines`) are approved in `package.json` → `allowScripts`, pinned to their version, so a Prisma upgrade shows the warning again until `npm install-scripts approve prisma @prisma/engines` is run on that branch.
 - `package.json` → `overrides` pins `effect` at `3.22.5`: `@prisma/config` 7.10.1 pins `effect` `3.20.0`, which has a high advisory (GHSA-7589-6fvf-x4pw), and npm's own fix would downgrade Prisma to 6. On a Prisma upgrade, check `npm ls effect`: once Prisma's own pin is `3.22.1` or later, remove the override.
+- `package.json` → `overrides` pins `mysql2` at `3.25.0`: `prisma` 7.10.1 pins `mysql2` `3.24.4`, which has a high advisory (GHSA-f763-mv98-7rv9, MySQL only, so never reached on Postgres), and npm's own fix would downgrade Prisma to 6. On a Prisma upgrade, check `npm ls mysql2`: once Prisma's own pin is `3.25.0` or later, remove the override.
 
 ### Test database
 
