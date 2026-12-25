@@ -321,12 +321,13 @@ Notes:
 
 ### Paragraph formatting
 
-A paragraph's `text` is stored exactly as the site owner typed it. Four patterns in it are shown formatted; everything else is plain text.
+A paragraph's `text` is stored exactly as the site owner typed it. Five patterns in it are shown formatted; everything else is plain text.
 
 - `**text**` is bold.
 - `*text*` is italic.
 - `***text***` is bold and italic.
 - `[link text](https://…)` is a link.
+- A line starting `- ` is an item in a bulleted list.
 
 Rules:
 
@@ -337,35 +338,53 @@ Rules:
 5. `_text_` is not italic. There is one way to write each format.
 6. HTML is never stored or rendered. `<`, `>` and `&` in the text show as typed. A renderer builds elements from the text and never sets raw HTML.
 7. Bold renders as `<b>`, italic as `<i>`, and bold-italic as `<b><i>…</i></b>`, so one CSS rule styles them the same everywhere. A link renders as `<a>` with its URL as `href`, inside any format around it. A link is built only when its URL starts with `https://`; otherwise its characters show as typed (saving rejects such a link, but the preview shows unsaved text). Whether a link opens in a new tab is up to the renderer.
+8. A list item is a line that starts with `- ` (a hyphen and a space, at the very start of the line) with text after it that isn't blank. Its text is what follows `- `, trimmed, and rules 1 to 7 apply inside it. These lines are not list items and show as typed: `-item` (no space), an indented `  - item`, a line of only `-` or `- `, `* item`, `• item` and `1. item`.
+9. Back-to-back list items make one list. Any other line, a blank one included, ends it, so two lists split by a blank line render as two lists, back to back. There are no nested or numbered lists. Formatting never crosses into or out of a list item (rule 3).
+10. A paragraph renders as blocks, in order: each run of lines between lists as a `<p>`, and each list as a `<ul>` with one `<li>` per item, side by side and never one inside the other. Blank lines at the start or end of a run are dropped, and a run with nothing left renders nothing, since the space between blocks already separates them; line breaks inside a run are kept. A paragraph with no list is one `<p>`, as before.
+11. A list adds no validation rule: it counts toward the text's limit like any other characters, and every link in it is checked as anywhere else.
 
-Line breaks are kept as in any paragraph. The dashboard (post page and preview) and the client website template must render identically, and both test against the examples below. The output column is written as HTML to show the result; renderers build the equivalent elements.
+Line breaks are kept as in any paragraph (`white-space: pre-line` on each `<p>`). The dashboard (post page and preview) and the client website template must render identically, and both test against the examples below. The output column is written as HTML to show the result; renderers build the equivalent elements. A row whose output shows no `<p>` or `<ul>` is the contents of the paragraph's one `<p>`.
 
 Rendering examples:
 
-| Input                                                     | Output                                                                       |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `Hello **world**`                                         | `Hello <b>world</b>`                                                         |
-| `An *easy* walk`                                          | `An <i>easy</i> walk`                                                        |
-| `See [our menu](https://example.com/menu).`               | `See <a href="https://example.com/menu">our menu</a>.`                       |
-| `**Bold** and *italic* and [a link](https://example.com)` | `<b>Bold</b> and <i>italic</i> and <a href="https://example.com">a link</a>` |
-| `5 * 3 * 2`                                               | `5 * 3 * 2`                                                                  |
-| `** not bold **`                                          | `** not bold **`                                                             |
-| `*open`                                                   | `*open`                                                                      |
-| `[no url]`                                                | `[no url]`                                                                   |
-| `[menu] (https://example.com)`                            | `[menu] (https://example.com)`                                               |
-| `**across` + line break + `lines**`                       | `**across` + line break + `lines**`                                          |
-| `_not italic_`                                            | `_not italic_`                                                               |
-| `**a *b* c**`                                             | `<b>a *b* c</b>`                                                             |
-| `[**Menu**](https://example.com)`                         | `<a href="https://example.com">**Menu**</a>`                                 |
-| `<b>hi</b> & more`                                        | `&lt;b&gt;hi&lt;/b&gt; &amp; more` (shown as typed)                          |
-| `***both***`                                              | `<b><i>both</i></b>`                                                         |
-| `*** spaced ***`                                          | `*** spaced ***`                                                             |
-| `**a*`                                                    | `*<i>a</i>`                                                                  |
-| `**[our menu](https://example.com/menu)**`                | `<b><a href="https://example.com/menu">our menu</a></b>`                     |
-| `*see [the map](https://example.com/map)*`                | `<i>see <a href="https://example.com/map">the map</a></i>`                   |
-| `***[both](https://example.com)***`                       | `<b><i><a href="https://example.com">both</a></i></b>`                       |
-| `**[a](https://example.com/**x)**`                        | `<b><a href="https://example.com/**x">a</a></b>`                             |
-| `[menu](http://example.com)` (preview only)               | `[menu](http://example.com)`                                                 |
+| Input                                                                   | Output                                                                                     |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `Hello **world**`                                                       | `Hello <b>world</b>`                                                                       |
+| `An *easy* walk`                                                        | `An <i>easy</i> walk`                                                                      |
+| `See [our menu](https://example.com/menu).`                             | `See <a href="https://example.com/menu">our menu</a>.`                                     |
+| `**Bold** and *italic* and [a link](https://example.com)`               | `<b>Bold</b> and <i>italic</i> and <a href="https://example.com">a link</a>`               |
+| `5 * 3 * 2`                                                             | `5 * 3 * 2`                                                                                |
+| `** not bold **`                                                        | `** not bold **`                                                                           |
+| `*open`                                                                 | `*open`                                                                                    |
+| `[no url]`                                                              | `[no url]`                                                                                 |
+| `[menu] (https://example.com)`                                          | `[menu] (https://example.com)`                                                             |
+| `**across` + line break + `lines**`                                     | `**across` + line break + `lines**`                                                        |
+| `_not italic_`                                                          | `_not italic_`                                                                             |
+| `**a *b* c**`                                                           | `<b>a *b* c</b>`                                                                           |
+| `[**Menu**](https://example.com)`                                       | `<a href="https://example.com">**Menu**</a>`                                               |
+| `<b>hi</b> & more`                                                      | `&lt;b&gt;hi&lt;/b&gt; &amp; more` (shown as typed)                                        |
+| `***both***`                                                            | `<b><i>both</i></b>`                                                                       |
+| `*** spaced ***`                                                        | `*** spaced ***`                                                                           |
+| `**a*`                                                                  | `*<i>a</i>`                                                                                |
+| `**[our menu](https://example.com/menu)**`                              | `<b><a href="https://example.com/menu">our menu</a></b>`                                   |
+| `*see [the map](https://example.com/map)*`                              | `<i>see <a href="https://example.com/map">the map</a></i>`                                 |
+| `***[both](https://example.com)***`                                     | `<b><i><a href="https://example.com">both</a></i></b>`                                     |
+| `**[a](https://example.com/**x)**`                                      | `<b><a href="https://example.com/**x">a</a></b>`                                           |
+| `[menu](http://example.com)` (preview only)                             | `[menu](http://example.com)`                                                               |
+| `Packing list:` + line break + `- Leash` + line break + `- Water`       | `<p>Packing list:</p><ul><li>Leash</li><li>Water</li></ul>`                                |
+| `- **Bold** item` + line break + `- [the map](https://example.com/map)` | `<ul><li><b>Bold</b> item</li><li><a href="https://example.com/map">the map</a></li></ul>` |
+| `Before` + line break + `- one` + line break + `After`                  | `<p>Before</p><ul><li>one</li></ul><p>After</p>`                                           |
+| `Before` + 2 line breaks + `- one` + 3 line breaks + `After`            | `<p>Before</p><ul><li>one</li></ul><p>After</p>`                                           |
+| `Intro` + 2 line breaks + `More` + line break + `- x`                   | `<p>Intro` + line break + line break + `More</p><ul><li>x</li></ul>`                       |
+| `- a` + 2 line breaks + `- b`                                           | `<ul><li>a</li></ul><ul><li>b</li></ul>`                                                   |
+| `- spaced   ` (spaces after)                                            | `<ul><li>spaced</li></ul>`                                                                 |
+| `**across` + line break + `- item**`                                    | `<p>**across</p><ul><li>item**</li></ul>`                                                  |
+| `- <b>x</b>`                                                            | `<ul><li>&lt;b&gt;x&lt;/b&gt;</li></ul>` (shown as typed)                                  |
+| `-no space`                                                             | `-no space`                                                                                |
+| `5 - 3 = 2`                                                             | `5 - 3 = 2`                                                                                |
+| `a` + line break + `  - indented`                                       | `a` + line break + `  - indented`                                                          |
+| `a` + line break + `-` + line break + `b`                               | `a` + line break + `-` + line break + `b`                                                  |
+| `* not a bullet`                                                        | `* not a bullet`                                                                           |
 
 Rejected examples (`400` on `body.N.text`):
 
