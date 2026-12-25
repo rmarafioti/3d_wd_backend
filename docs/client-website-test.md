@@ -4,6 +4,8 @@ The runbook for testing a client website against this backend, end to end: posts
 
 The client side (env vars, `getPosts()`, rendering, the `/api/revalidate` route) is specced in the client guide, `client-kit`'s `docs/cms/` (the base `client-website.md` and `posts.md`), which is synced unchanged into each client website's repo. This file covers only what is done from this repo's side. The backend behaviour it tests is in `docs/endpoints.md` → Public and → Revalidation.
 
+A client website develops against the production CMS (`HEADLESS_CMS_API_URL=https://api.3dwebdev.com` in `.env.local` as on Vercel, `client-kit`'s `client-website.md`), so its content is the site owner's real content. Only this runbook's Test A points a site at the local backend, to test the connection itself. An agent never opens, prints or searches a `.env*` file other than `.env.example`: Rich sets the values. A contact form sent from a local site goes through production, so it is saved and emailed to the website's real site owners: each test send needs Rich's go-ahead first.
+
 The test website is Stevie The Dog (`https://www.steviethedog.com`, deployed on Vercel). Its API key and webhook secret were recorded at the one-time reveal, and its stored URL serves the site directly with no redirect (checked 2026-10-09).
 
 ## Prerequisites
@@ -23,13 +25,13 @@ The client website fetches from the local backend. Nothing leaves the machine.
 3. As the test site owner, create posts that cover each case:
    - paragraphs only, including one with line breaks
    - paragraphs and images interleaved, the images uploaded from the post form
-   - formatting: bold, italic, bold-italic, a link, and a link inside bold, plus markup left as typed (`5 * 3 * 2`)
+   - formatting: bold, italic, bold-italic, a link, a link inside bold, and a bulleted list between two lines of text, plus markup left as typed (`5 * 3 * 2`)
    - header, sub header and post date all left empty
    - a draft post (set it to draft after creating it)
 4. Check the page:
    - posts appear newest first, each body in the order it was arranged
    - line breaks show, and images load from `res.cloudinary.com` under the website's folder (`3dwd-dev/steviethedog/` locally) at their stored size
-   - formatting renders as in the Paragraph formatting examples (`docs/endpoints.md`), and no raw HTML is rendered
+   - formatting renders as in the Paragraph formatting examples (`docs/endpoints.md`), the list as bullets with no blank line around it, and no raw HTML is rendered
    - empty optional fields don't render
    - the draft post does not appear
 5. Change `HEADLESS_CMS_API_KEY` to a wrong value and restart. The backend returns `401` "Invalid API key." and the website's request throws: an error page in `next dev`, and in production a failed build or regeneration, which keeps the last good page. Nothing renders the key. Restore the key.
