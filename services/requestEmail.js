@@ -7,7 +7,7 @@ const { reportWarning } = require('../lib/sentry');
 
 const DASHBOARD_URL = 'https://3dwebdev.com/admin';
 // What each ability is called in the email. A gallery is named by its own name instead.
-const ABILITY_LABELS = { posts: 'Posts', staffProfiles: 'Staff Profiles' };
+const ABILITY_LABELS = { posts: 'Posts', staffProfiles: 'Staff Profiles', faqs: 'FAQs' };
 
 function emailFailed(websiteId, reason) {
   const message = `Request email failed for website ${websiteId}: ${reason}`;
@@ -15,7 +15,8 @@ function emailFailed(websiteId, reason) {
   reportWarning(message, ['request-email', websiteId]);
 }
 
-// What the message is about and its note: the posts or staff profiles ability's, or one gallery's.
+// What the message is about and its note: the posts, staff profiles or FAQs ability's, or one
+// gallery's.
 async function findRequest({ abilityId, galleryId }) {
   if (abilityId) {
     const ability = await prisma.websiteAbility.findUnique({
@@ -50,7 +51,7 @@ function composeEmail({ siteOwnerName, websiteName, label, note, isUpdate }) {
   return { subject, text };
 }
 
-// `request` is { siteOwnerId, abilityId } for posts or staff profiles, or
+// `request` is { siteOwnerId, abilityId } for posts, staff profiles or FAQs, or
 // { siteOwnerId, galleryId } for a gallery. `isUpdate` is true when an earlier message was edited.
 async function sendRequestEmail(websiteId, { siteOwnerId, abilityId, galleryId, isUpdate }) {
   if (!isEmailOn()) return;

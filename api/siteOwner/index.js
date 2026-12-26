@@ -22,6 +22,7 @@ const {
 const { AUDIT_ACTIONS, recordContentEvent } = require('../../lib/audit');
 const { ABILITY_SELECT, toAbility } = require('../../lib/abilities');
 const { STAFF_PROFILE_SUMMARY_SELECT } = require('../../lib/staffProfiles');
+const { FAQ_SUMMARY_SELECT } = require('../../lib/faqs');
 const { uploadSignRateLimit } = require('../../lib/rateLimit');
 const { toPage } = require('../../lib/paging');
 const { restorableUntil } = require('../../lib/retention');
@@ -32,6 +33,7 @@ const { toStatusData, toNewStatusData } = require('../../lib/status');
 const revalidate = require('../../services/revalidate');
 const galleries = require('./galleries');
 const staffProfiles = require('./staffProfiles');
+const faqs = require('./faqs');
 const abilities = require('./abilities');
 const notifications = require('./notifications');
 const threads = require('./threads');
@@ -41,6 +43,7 @@ const router = express.Router();
 router.use(requireAuth, requireRole('site_owner'));
 router.use('/galleries', galleries);
 router.use('/staffProfiles', staffProfiles);
+router.use('/faqs', faqs);
 router.use('/abilities', abilities);
 router.use('/notifications', notifications);
 router.use('/threads', threads);
@@ -130,8 +133,8 @@ async function writeBody(tx, postId, body) {
 }
 
 // GET /api/siteOwner/websites — the site owner's active websites, each with its abilities (not
-// removed, in the order they were added), post and gallery summaries, and staff profile summaries
-// in the team page's order.
+// removed, in the order they were added), post and gallery summaries, and staff profile and FAQ
+// summaries in the site owner's order.
 router.get('/websites', async (req, res) => {
   const websites = await prisma.website.findMany({
     where: ownedWebsiteWhere(req.user.id),
@@ -178,6 +181,11 @@ router.get('/websites', async (req, res) => {
         where: { deletedAt: null },
         orderBy: { position: 'asc' },
         select: STAFF_PROFILE_SUMMARY_SELECT,
+      },
+      faqs: {
+        where: { deletedAt: null },
+        orderBy: { position: 'asc' },
+        select: FAQ_SUMMARY_SELECT,
       },
     },
   });

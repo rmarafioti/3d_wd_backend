@@ -118,7 +118,7 @@ function dimension(label) {
 // Optional on edit: existing items carry their id, new ones have none.
 const itemId = z.preprocess(blankToUndefined, z.string().optional());
 
-// The website a post, gallery or staff profile is created for, an ability is added to, or an
+// The website a post, gallery, staff profile or FAQ is created for, an ability is added to, or an
 // upload is signed for.
 const websiteId = z.preprocess(blankToUndefined, z.string({ error: 'Website is required.' }));
 
@@ -219,7 +219,7 @@ function croppedImageList(shape, { listError, max, maxMessage, minMessage }) {
   });
 }
 
-// A post's, gallery's or staff profile's status.
+// A post's, gallery's, staff profile's or FAQ's status.
 const status = z.enum(['draft', 'published'], { error: 'Status must be draft or published.' });
 
 // The request message's body: where on the client website posts, staff profiles or a gallery
@@ -288,6 +288,13 @@ const pageShape = {
   cursor: z.preprocess(blankToUndefined, z.uuid({ error: 'Invalid cursor.' }).optional()),
 };
 
+// A website's ordered list (its staff profiles or FAQs): every one of its items, each once, first
+// to last. That the list is exactly those is checked by lib/orderedItems.js → reorderItems.
+const orderSchema = z.object({
+  websiteId,
+  ids: z.array(z.string({ error: 'Invalid order.' }), { error: 'Invalid order.' }),
+});
+
 // A list route's query when the page is all it takes.
 const pageSchema = z.object(pageShape);
 
@@ -309,6 +316,7 @@ module.exports = {
   pageShape,
   pageSchema,
   status,
+  orderSchema,
   requestNoteSchema,
   isoInstant,
   publishAt,

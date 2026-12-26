@@ -19,7 +19,9 @@ const {
   createPost,
   createGallery,
   createStaffProfile,
+  createFaq,
   createAbility,
+  isoOrNull,
   createOwnerWithWebsite,
   sessionCookie,
   assertNoSecrets,
@@ -84,6 +86,34 @@ function editPost(overrides = {}) {
     subHeader: null,
     postDate: null,
     ...overrides,
+  };
+}
+
+// The post as stored now, in the contract's Post shape: what every post route answers.
+async function storedPost(website, id) {
+  const post = await prisma.post.findUniqueOrThrow({
+    where: { id },
+    include: { elements: { orderBy: { position: 'asc' }, include: { image: true } } },
+  });
+  return {
+    id: post.id,
+    websiteId: website.id,
+    websiteName: website.websiteName,
+    postName: post.postName,
+    slug: post.slug,
+    header: post.header,
+    subHeader: post.subHeader,
+    postDate: post.postDate && post.postDate.toISOString().slice(0, 10),
+    status: post.status,
+    publishAt: isoOrNull(post.publishAt),
+    publishedAt: isoOrNull(post.publishedAt),
+    createdAt: post.createdAt.toISOString(),
+    updatedAt: post.updatedAt.toISOString(),
+    body: post.elements.map((element) => {
+      if (element.type === 'paragraph') return { type: 'paragraph', text: element.text };
+      const { postId, ...image } = element.image;
+      return { type: 'image', image };
+    }),
   };
 }
 
@@ -257,6 +287,7 @@ describe('GET /api/siteOwner/websites', () => {
             },
           ],
           staffProfiles: [],
+          faqs: [],
         },
         {
           id: beta.id,
@@ -267,6 +298,7 @@ describe('GET /api/siteOwner/websites', () => {
           posts: [],
           galleries: [],
           staffProfiles: [],
+          faqs: [],
         },
       ],
     });
@@ -301,6 +333,32 @@ describe('GET /api/siteOwner/websites', () => {
         slug: later.slug,
         status: 'published',
         publishAt: null,
+        publishedAt: null,
+        createdAt: later.createdAt.toISOString(),
+      },
+    ]);
+  });
+
+  it("lists each website's FAQs that aren't deleted, drafts included, in the owner's order", async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const later = await createFaq(website, { question: 'Later?', position: 2 });
+    const draft = await createFaq(website, { question: 'Draft?', position: 1, status: 'draft' });
+    await createFaq(website, { position: 0, deletedAt: new Date() });
+
+    const res = await as(owner, 'get', '/api/siteOwner/websites');
+
+    assert.deepEqual(res.body.data[0].faqs, [
+      {
+        id: draft.id,
+        question: 'Draft?',
+        status: 'draft',
+        publishedAt: null,
+        createdAt: draft.createdAt.toISOString(),
+      },
+      {
+        id: later.id,
+        question: 'Later?',
+        status: 'published',
         publishedAt: null,
         createdAt: later.createdAt.toISOString(),
       },
@@ -710,6 +768,27 @@ describe('GET /api/siteOwner/posts/:id', () => {
 });
 
 describe('PATCH /api/siteOwner/posts/:id', () => {
+  it('returns the whole Post as stored after the edit', async () => {
+    const { owner, website } = await createOwnerWithWebsite({ websiteName: 'Stevie The Dog' });
+    const post = await createPost(website, { slug: 'hello' });
+
+    const res = await as(owner, 'patch', `/api/siteOwner/posts/${post.id}`).send(
+      editPost({
+        header: 'Hello',
+        subHeader: 'Sub',
+        postDate: '2026-12-01',
+        body: [paragraph('Intro'), imageElement(image(website))],
+      }),
+    );
+
+    assert.equal(res.status, 200);
+    const expected = await storedPost(website, post.id);
+    assert.equal(expected.postDate, '2026-12-01');
+    assert.equal(expected.body[1].image.src, imageSrc(website));
+    assert.deepEqual(res.body, { data: expected });
+    await revalidationCall();
+  });
+
   it('records the edit in the audit log', async () => {
     const { owner, website } = await createOwnerWithWebsite();
     const post = await createPost(website);
@@ -935,6 +1014,22 @@ describe('PATCH /api/siteOwner/posts/:id', () => {
 });
 
 describe('PATCH /api/siteOwner/posts/:id/status', () => {
+  it('returns the whole Post as stored after the change', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const post = await createPost(website, { status: 'draft', header: 'Hello' });
+
+    const res = await as(owner, 'patch', `/api/siteOwner/posts/${post.id}/status`).send({
+      status: 'published',
+    });
+
+    assert.equal(res.status, 200);
+    const expected = await storedPost(website, post.id);
+    assert.equal(expected.status, 'published');
+    assert.ok(expected.publishedAt);
+    assert.deepEqual(res.body, { data: expected });
+    await revalidationCall();
+  });
+
   it('records drafting and publishing in the audit log', async () => {
     const { owner, website } = await createOwnerWithWebsite();
     const post = await createPost(website);
@@ -1744,6 +1839,21 @@ describe('PATCH /api/siteOwner/posts/:id/publishAt', () => {
   const inADay = () => new Date(Date.now() + DAY_MS);
   const publishAtError = (message) => ({
     error: { message: 'Please fix the highlighted fields.', fields: { publishAt: message } },
+  });
+
+  it('returns the whole Post as stored after setting the date', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const post = await createPost(website, { status: 'draft' });
+    const publishAt = inADay().toISOString();
+
+    const res = await as(owner, 'patch', `/api/siteOwner/posts/${post.id}/publishAt`).send({
+      publishAt,
+    });
+
+    assert.equal(res.status, 200);
+    const expected = await storedPost(website, post.id);
+    assert.equal(expected.publishAt, publishAt);
+    assert.deepEqual(res.body, { data: expected });
   });
 
   it("sets and clears a draft's go-live date, returns the Post and records post.updated", async () => {

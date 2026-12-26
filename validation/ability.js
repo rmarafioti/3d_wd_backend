@@ -9,8 +9,8 @@ const FRAME_MESSAGE = 'Choose a frame: square or portrait.';
 const addAbilitySchema = z
   .object({
     websiteId,
-    kind: z.enum(['posts', 'galleries', 'staffProfiles'], {
-      error: 'Choose posts, galleries or staff profiles.',
+    kind: z.enum(['posts', 'galleries', 'staffProfiles', 'faqs'], {
+      error: 'Choose posts, galleries, staff profiles or FAQs.',
     }),
     frame: z.enum(['square', 'portrait'], { error: FRAME_MESSAGE }).optional(),
   })

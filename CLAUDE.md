@@ -7,10 +7,10 @@
 The backend codebase of our Headless CMS project. The frontend is in a separate repository which connects to this one through the API contract in `docs/endpoints.md`. Two roles to account for, an Administrator and a Site Owner, each with their own auth-gated API routes.
 
 - The Administrator sees a summary of all site owner accounts and their websites (with each website's galleries as counts and crop flags), creates new site owner accounts, and links websites to existing accounts.
-- The Site Owner views, creates, edits, deletes and sets to draft or published the posts, photo galleries and staff profiles for their own websites, orders their staff profiles, adds Photo Galleries or Staff Profiles to a website, says where on their site each gallery and their posts should go (and changes it), and turns an ability on or off. The Administrator is emailed each request, sets an ability live once its code is wired, and sets each gallery (and posts) live once placed.
+- The Site Owner views, creates, edits, deletes and sets to draft or published the posts, photo galleries, staff profiles and FAQs for their own websites, orders their staff profiles and FAQs, adds Photo Galleries, Staff Profiles or FAQs to a website, says where on their site each gallery and their posts, staff profiles and FAQs should go (and changes it), and turns an ability on or off. The Administrator is emailed each request, sets an ability live once its code is wired, and sets each gallery (and posts) live once placed.
 - The Inbox: the Administrator sends site-wide updates (one way; setting an ability or a gallery live sends one too), and either side starts a message thread that both reply to.
 - The landing page's contact form saves each inquiry, then emails it to the Administrator and a fixed confirmation to the sender. A client website's own contact form, wired at onboarding, sends through the backend with its API key: the message is saved and emailed to that website's site owners with up to 3 photos attached, which are never stored.
-- The backend also serves published posts, galleries and staff profiles to each site owner's live website via that website's API key, and triggers on-demand revalidation on that site by calling its webhook endpoint whenever a post, gallery or staff profile changes. A draft given a go-live date is published by a cron job when that time passes.
+- The backend also serves published posts, galleries, staff profiles and FAQs to each site owner's live website via that website's API key, and triggers on-demand revalidation on that site by calling its webhook endpoint whenever a post, gallery, staff profile or FAQ changes. A draft given a go-live date is published by a cron job when that time passes.
 
 Production: this API runs on Render at `https://api.3dwebdev.com`, defined in `render.yaml`. The frontend runs on Vercel at `https://3dwebdev.com`. Both share the parent domain `3dwebdev.com`, which is why the session cookie is `SameSite=Lax` with `Domain=.3dwebdev.com`.
 
@@ -63,7 +63,7 @@ Use subagents for research/exploration/investigation for a plan and for completi
 
 ## Role Ownership Check Rule
 
-Every read/write route derives the account from the session (`req.user`), never from client input, and verifies the requested resource belongs to it before proceeding. A website belongs to a site owner through an `account_website` row and must be active; a post, gallery or staff profile belongs to them through its website and must not be deleted (`deletedAt` null), except that listing and restoring deleted posts read only posts deleted in the last 30 days, and an ability through its website and must not be removed (`removedAt` null). A site owner's update belongs to them through their own `notification_recipient` row and must not be withdrawn (`notification.deletedAt` null), and a thread through `thread.accountId`. Mail a viewer deleted from their own mailbox (`notification_recipient.deletedAt`, `notification.adminDeletedAt`, `thread.ownerDeletedAt` / `adminDeletedAt`) is not found on that viewer's routes, except Recently Deleted and its restore, which read only what they deleted in the last 30 days; the same goes for a gallery's or staff profile's restore. The shared checks are in `lib/ownership.js`, and the mail checks beside their shapes in `lib/notifications.js` and `lib/threads.js`. A failed check returns `404`, identical to "not found". The contact form (`POST /api/contact`) and a website's contact form (`POST /api/public/contact`) are the write routes with no account: the first creates an inquiry owned by no one; the second a `website_inquiry` tied to the website its API key names, never one from the body. No route reads either back.
+Every read/write route derives the account from the session (`req.user`), never from client input, and verifies the requested resource belongs to it before proceeding. A website belongs to a site owner through an `account_website` row and must be active; a post, gallery, staff profile or FAQ belongs to them through its website and must not be deleted (`deletedAt` null), except that listing and restoring deleted posts read only posts deleted in the last 30 days, and an ability through its website and must not be removed (`removedAt` null). A site owner's update belongs to them through their own `notification_recipient` row and must not be withdrawn (`notification.deletedAt` null), and a thread through `thread.accountId`. Mail a viewer deleted from their own mailbox (`notification_recipient.deletedAt`, `notification.adminDeletedAt`, `thread.ownerDeletedAt` / `adminDeletedAt`) is not found on that viewer's routes, except Recently Deleted and its restore, which read only what they deleted in the last 30 days; the same goes for a gallery's, staff profile's or FAQ's restore. The shared checks are in `lib/ownership.js`, and the mail checks beside their shapes in `lib/notifications.js` and `lib/threads.js`. A failed check returns `404`, identical to "not found". The contact form (`POST /api/contact`) and a website's contact form (`POST /api/public/contact`) are the write routes with no account: the first creates an inquiry owned by no one; the second a `website_inquiry` tied to the website its API key names, never one from the body. No route reads either back.
 
 ## Anti-Patterns to Avoid
 
@@ -106,7 +106,7 @@ An `audit_event` row's `metadata` holds ids and short facts only: never a key, s
 `lib/crypto.js` is reused by Create an Account, Link a Website, `requireApiKey` and the revalidation service. Never duplicated inline.
 
 **Multi-row writes:**
-Account + website + its posts ability + account_website, website + its posts ability + account_website, post + elements + images, gallery + gallery images, staff profile + links + portfolio images, a whole staff of profiles with theirs, the staff profiles' order, removing or restoring an ability with its galleries or staff profiles, an update + its recipients, a thread + its first message, an inquiry (either kind) + its audit event, and a bulk delete with its audit events always happen inside a single `prisma.$transaction` (a bulk restore is one transaction per item, so one failure leaves the rest restored).
+Account + website + its posts ability + account_website, website + its posts ability + account_website, post + elements + images, gallery + gallery images, staff profile + links + portfolio images, a whole staff of profiles with theirs, the staff profiles' or FAQs' order, removing or restoring an ability with its galleries, staff profiles or FAQs, an update + its recipients, a thread + its first message, an inquiry (either kind) + its audit event, and a bulk delete with its audit events always happen inside a single `prisma.$transaction` (a bulk restore is one transaction per item, so one failure leaves the rest restored).
 
 **Audit events in the change's transaction:**
 Every sign-in, sign-out and change writes its `audit_event` through `recordAuditEvent` (`lib/audit.js`), with the transaction client `tx`, inside the same `prisma.$transaction` as the change it records (`docs/endpoints.md` → Audit Log). A new route that changes data adds its action to `AUDIT_ACTIONS` and the table in `docs/endpoints.md`.
@@ -285,12 +285,13 @@ root
 │   │   ├── index.js          *websites, post CRUD, post status and publish date, post delete and restore, upload signing; mounts the routers below
 │   │   ├── galleries.js      *gallery CRUD, gallery status and publish date, its request message
 │   │   ├── staffProfiles.js  *staff profile CRUD, status and publish date, the team page's order
+│   │   ├── faqs.js           *FAQ CRUD (one or a whole FAQ section), status, the FAQ section's order
 │   │   ├── abilities.js      *add, request, turn on / off and remove a website's abilities
 │   │   ├── notifications.js  *Inbox updates: list, unread count, mark read
 │   │   ├── threads.js        *message threads with the admin: start, list, read, reply
-│   │   └── deleted.js        *Recently Deleted: list, bulk delete of mail, bulk restore of posts, galleries, staff profiles and mail
+│   │   └── deleted.js        *Recently Deleted: list, bulk delete of mail, bulk restore of posts, galleries, staff profiles, FAQs and mail
 │   ├── public/
-│   │   └── index.js          *GET /public/posts, GET /public/galleries/:slug, GET /public/staffProfiles(/:slug), POST /public/contact (API key auth)
+│   │   └── index.js          *GET /public/posts, GET /public/galleries/:slug, GET /public/staffProfiles(/:slug), GET /public/faqs, POST /public/contact (API key auth)
 │   ├── contact/
 │   │   └── index.js          *POST /contact: the landing page's contact form (public, rate limited, honeypot)
 │   └── index.js              *mounts all routers + GET /health
@@ -322,8 +323,9 @@ root
 │   ├── website.js
 │   ├── post.js
 │   ├── gallery.js            *gallery create / edit / status, the admin's placement
-│   ├── staffProfile.js       *staff profile create / edit / status, the team page's order
-│   ├── fields.js             *field builders and schemas shared by the others (text, formatted text, https URL, email, image, gallery image and crop rules, status, request note, go-live date, paging)
+│   ├── staffProfile.js       *staff profile create / edit / status
+│   ├── faq.js                *FAQ create (one or many) / edit / status, the 25 cap
+│   ├── fields.js             *field builders and schemas shared by the others (text, formatted text, https URL, email, image, gallery image and crop rules, status, request note, go-live date, a website's order, paging)
 │   ├── upload.js             *Sign an Upload body ({ websiteId, kind?, galleryName? })
 │   ├── ability.js            *add an ability, on / off, the admin's live
 │   ├── auditEvent.js         *audit event list query (month or from / to, limit, cursor)
@@ -339,7 +341,7 @@ root
 │   └── requireApiKey.js      *public endpoint: hashes Bearer key, loads req.website
 ├── lib/                      *shared utilities
 │   ├── abilities.js          *Ability shape (status apart from placement), owned-ability lookup, each kind's items and placement, its audit event
-│   ├── audit.js              *audit_event writer, a post's, gallery's or staff profile's event, and action names
+│   ├── audit.js              *audit_event writer, a post's, gallery's, staff profile's or FAQ's event, and action names
 │   ├── cloudinary.js         *upload signature, image src folder check, cropped URLs and making them, Admin API list/delete
 │   ├── config.js             *startup config check: required env vars, secret strength
 │   ├── crypto.js             *key/secret generation, hash, encrypt/decrypt, backup encryption
@@ -347,25 +349,27 @@ root
 │   ├── dates.js              *postDate "YYYY-MM-DD" ↔ Date helpers
 │   ├── emailHtml.js          *the inquiry emails' shared HTML look: page shell with the wordmark image, rows, the one coloured link
 │   ├── errorLog.js           *what a log line or Sentry event says about an error: name, code, stack, never the message, and an expected failure's reason (`failureReason`)
+│   ├── faqs.js               *the FAQ summary select
 │   ├── galleryImages.js      *gallery and portfolio images: their select, shape and writer, crop columns ↔ Crop, the public image shape
 │   ├── galleryNames.js       *a gallery's unique name check, kept under concurrent writes by Serializable transactions
 │   ├── jwt.js                *sign/verify session JWT, cookie options
 │   ├── mediaFolder.js        *website media_folder name from its URL, -2/-3 on a clash
 │   ├── normalizeUrl.js       *https, lowercase host, no trailing slash
 │   ├── notifications.js      *update shapes, the site owner's update check, sending one with its recipients, the automatic updates, deleting and restoring a copy
-│   ├── ownership.js          *site owner ownership checks: owned website, restorable posts, galleries and staff profiles, own image ids, image folder
+│   ├── orderedItems.js       *Staff Profiles' and FAQs' shared cap, next position, whole-order check and reorder, and public gate
+│   ├── ownership.js          *site owner ownership checks: owned website, restorable posts and ability items (galleries, staff profiles, FAQs), own image ids, image folder
 │   ├── paging.js             *cursor paging: a list's page and nextCursor from one row more than the page
 │   ├── postBody.js           *element rows → the post body list in API responses
 │   ├── r2.js                 *Cloudflare R2 upload (Signature V4, no AWS SDK) for backups
 │   ├── rateLimit.js          *rate limiters: login, the public API, upload signing, thread messages, the contact forms
 │   ├── resend.js             *the one Resend call, with attachments (the only reader of RESEND_API_KEY)
-│   ├── restore.js            *restoring a deleted post, gallery or staff profile: its check, name rule or cap, and audit event
+│   ├── restore.js            *restoring a deleted post, gallery, staff profile or FAQ: its check, name rule or cap, and audit event
 │   ├── retry.js              *retrying a write that clashed with a concurrent one: a gallery name, a post slug
 │   ├── retention.js          *how long deleted content stays recoverable (30 days): the cutoff and restorableUntil
 │   ├── sentry.js             *Sentry error reporting, production only: init, the event scrub, report, flush, a cron job's failure exit
 │   ├── slug.js               *slugs: a gallery's 8 random letters and digits; a post's as entered, else from its header, a staff profile's from its name (-2 on a clash), else a code
-│   ├── staffProfiles.js      *staff profile shapes, the main photo's columns and frame check, the 15 cap, the next position
-│   ├── status.js             *a post's, gallery's or staff profile's status columns at create and on a draft / published change: publishedAt and the go-live date
+│   ├── staffProfiles.js      *staff profile shapes, the main photo's columns and frame check
+│   ├── status.js             *a post's, gallery's, staff profile's or FAQ's status columns at create and on a draft / published change: publishedAt and the go-live date
 │   └── threads.js            *thread shapes, unread and deleted state per side, starting one, a reply under the 100-message cap, delete and restore
 ├── assets/
 │   └── email/wordmark.png    *the emails' "3D | WD" wordmark, served at GET /email/wordmark.png
@@ -381,7 +385,7 @@ root
 ├── testing/                  *test-only support; the *.test.js files sit next to the code they test
 │   ├── setup.js              *test env: TEST_DATABASE_URL (name must end in _test), fixed secrets
 │   ├── migrate.js            *pretest: creates and migrates the test database
-│   └── helpers.js            *resetState, row builders, session cookie, assertNoSecrets, auditEvents, Google/fetch mocks
+│   └── helpers.js            *resetState, row builders, contract shapes of stored rows, session cookie, assertNoSecrets, auditEvents, Google/fetch mocks
 ├── docs/                     *reference docs, read on demand (Read before); only process.md is imported
 │   ├── endpoints.md          *API contract (source of truth) + per-endpoint behavior
 │   ├── setup.md              *schema, Prisma conventions, crypto, seeding
@@ -421,7 +425,7 @@ root
 └── index.js                  *entry point: loads .env, checks config, starts app.js
 ```
 
-## Current progress (as of 2026-12-21)
+## Current progress (as of 2026-12-26)
 
 - **Now:**
   - **Live since 2026-10-28:** the API at `https://api.3dwebdev.com` (Render: the API, Postgres 17, the nightly encrypted backup to R2 and the daily upload sweep) and the frontend at `https://3dwebdev.com` (Vercel Pro). Stevie The Dog is the first client website. Features 1 to 20, issue #71 (placement apart from status) and #122 (the contact form) are live in both repos, the latest release `release-2026-12-22`.
@@ -450,16 +454,17 @@ root
   - **Styled website inquiry email done** (`feat/styled-inquiry-email`, no issue; `client-kit` `docs/styled-inquiry-email`): the email of a website's contact message gains an HTML version beside the plain text, styled like the landing page; the subject is now `New message for <website> from <name>`. Released as `release-2026-12-08-2`.
   - **Issue #145 done** (frontend issue #130, PR #131): crops are made at save. A gallery or staff profile create or edit asks Cloudinary to make every crop (`explicit` with `eager`) before the website is revalidated, so a client website's first visitor no longer waits for large crops (Legacy Tattoo's portfolio thumbnails broke on the first visit); the frontend now uploads every image as a JPEG except a PNG with transparency. `npm run crops:create` makes every stored crop once. No migration. Released as `release-2026-12-12` and checked in production: a new Legacy Tattoo portfolio showed every thumbnail on its first visit, and `crops:create` made 28 images' crops with none failed. Legacy's large PNGs (11 over 1 MB) are left as they are; one that loads slowly is replaced through the portal, which uploads it as a JPEG.
   - **Issue #147 done** (`fix/inquiry-email-look`, from frontend testing; no frontend change): the landing page's inquiry email and the sender's confirmation gain the styled HTML too, all three inquiry emails share one look (`lib/emailHtml.js`), the "3D | WD" wordmark is an image the API serves at `/email/wordmark.png`, and the sender's email is a link in the text's colour, so no mail app paints it blue. The wordmark is a padded tile in the card's colour (`fix/email-wordmark-tile`), since Gmail on iPhone inverts the email's colours in dark mode but not images. No migration. Released as `release-2026-12-13-2` (the tile as `release-2026-12-14`) and checked by Rich in Gmail and Apple Mail, light and dark.
+  - **Issue #159 done** (frontend issue #147, PR #148; `client-kit` `feat/faqs`): FAQs, Feature 22, a fourth ability: a plain question and a formatted answer, at most 25 per website, ordered, draft or published with no go-live date, created one at a time or as a whole FAQ section (`/batch`), read publicly once live and on. Staff Profiles and FAQs share the cap, order, public gate and restore (`lib/orderedItems.js`, `restoreOrderedItem`), and every site owner content route has a test checking its whole response. Additive; one migration (`add_faq`).
   - **Client CI:** `client-kit` #12 and `frontend_scaffold` #32 (`chore/ci-format-build`, merged) make a client repo's CI `check` job run lint, the Prettier check, tests and the build, as legacyTattoo#20 asked.
   - **Clients:** Estudio Castelo and Good Boys Dog Grooming are onboarded in production, and Good Boys (`rmarafioti/good_boys_website`) is a `client-kit` sync client with auto-merge (`client-kit` #22); Stevie The Dog stays the pilot. Client websites develop against the production CMS, and their sessions never read a `.env*` file but `.env.example` (`client-kit` #23, `docs/client-website-test.md`). Rich's personal site (`rmarafioti/personal-website`, made from the template) is onboarded in production by path A, its posts rendering from the CMS; it is a `client-kit` sync client with auto-merge and the blog's pilot, with a Buttondown newsletter signup (free plan, each new post sent by hand; `frontend_scaffold` #25). It has no contact form yet (Next 3). Pet Bodega (`rmarafioti/pet_bodega`) is a `client-kit` sync client with auto-merge (`client-kit` #16, #17; unproven until its first sync PR after a `docs/cms/` change merges itself), and its Contact Us and Book grooming forms send through the CMS, tested from local dev against production on 2026-12-08. Its website belongs to the owner Valerie's account, with Rich's test account `rich@richmarafioti.com` linked as a second site owner by Rich's choice, to receive its emails; Valerie receives every test send too. Legacy Tattoo (`rmarafioti/legacyTattoo`) is a `client-kit` sync client with auto-merge (`client-kit` #13, #14), onboarded by path A steps 1 to 3 with its wiring green; its Staff Profiles are live, its `/artists/<slug>` pages showing each member's portfolio, and with no posts yet its steps 5, 6 and 7 wait until the owner posts.
-  - **Unreleased on `main`:** #158's bulleted lists (contract and docs only, no backend code), which go out with the next `npm run release`, with the frontend's renderer.
+  - **Unreleased on `main`:** #158's bulleted lists (contract and docs only, no backend code) and #159's FAQs (with its `add_faq` migration), which go out with the next `npm run release`, backend first; the frontend's FAQ pages (frontend PR #148) are already merged to its `main`, so staging's frontend calls the FAQ routes as soon as this merges.
   - **The master doc** is now the Value Proposition (v2: results first, the leaving policy, vendor prices; v1 deleted), the Pitch (client-facing copy for the landing page and brochure, with a copy editor), How It's Built and a Glossary; Build vs Buy and the Client Portal tabs are gone.
 - **Next:**
   1. #155 is released (`release-2026-12-22`, with #151, #144, #152 and #153): Legacy Tattoo removes its temporary one-worker build setting (`next.config.mjs`) in its own session, and a clean `next build` with no `429` proves the burst allowance; `client-kit`'s burst line reaches every client repo by sync.
   2. #137 is released (`release-2026-11-30`) and `client-kit` #15 synced `staff-profiles.md` to every client repo. It is live on Legacy Tattoo; Pet Bodega and Good Boys are next for it. #138 (`later`): an admin who adds abilities and edits with a site owner's permission. Stevie (#19), Estudio Castelo (#13) and personal-website (#10) each copy the new `templates/ci.yml` on their next branch, in their own sessions.
   3. #126 is released and `client-kit`'s `contact.md` is synced; the scaffold's sync PRs now auto-merge (`client-kit` #11). The personal site gets its first contact form, through the CMS, on its own branch (`rmarafioti/personal-website#7`, Rich), porting `frontend_scaffold` #28 (a repo made from the template doesn't receive its code), and is tested in production. Estudio Castelo and Good Boys move off EmailJS one at a time, only once each client agrees, then each EmailJS account goes, and Resend moves to Pro once both have (`docs/deploy.md` → Hosting and plans). The blog isn't announced until it uses slugs. #134 (`later`): the site owner's inquiry list and the admin's counts.
   4. Stevie's galleries: #71 is released, so its posts read live and placed, its galleries ability `added` and its gallery `requested`. Rich wires the gallery component into the site and sets Photo Galleries live, then places the gallery and sets it live.
-  5. #158's bulleted lists: once released, `client-kit`'s `posts.md` (its `feat/paragraph-bullets` PR) syncs the new renderer to every client repo, and each site (`frontend_scaffold` included) ports `FormattedText` and `parseParagraph` on its own next branch, in its own session. Then #159, FAQs (Feature 22): a fourth ability on the Staff Profiles pattern, a plain question and a formatted answer, at most 25 per website, draft or published with no go-live date, ordered with up / down.
+  5. #158's bulleted lists: once released, `client-kit`'s `posts.md` (its `feat/paragraph-bullets` PR) syncs the new renderer to every client repo, and each site (`frontend_scaffold` included) ports `FormattedText` and `parseParagraph` on its own next branch, in its own session. #159's FAQs go out in the same release; then `client-kit`'s `faqs.md` syncs to every client repo, and a client website shows its FAQs once its own session wires `getFaqs` (Rich sets FAQs live after that, as with any ability).
   6. Coding pauses for business work (`docs/proposal-notes.md`): time tracking is paused while building and client work take the time; the Value Proposition v2 is done; the survey asks the time and return questions; the Pitch is with a copy editor. The landing page is built with five Pitch sections and the contact form (#101, #122); the rest wait for the copy editor. Then the brochure, the lead tracker sheet (the founding-client offer, `docs/proposal-notes.md`), prospect testing on Good Boys' owner and a designer, and a call with Mark. New code comes only from a bug, a client's request or a new client.
   7. The reminders: the code sweep and Documentation Sync open by activity (#110), and the code sweep doesn't count merges from `docs/` branches. The next backend sweep starts at `/code-sweep be5cd6d`, with the tracker's new per-finding rows (Code Review → Running a review). The 2026-12 dependency audit is done (#141); the next one and the restore drill on 2027-01-01.
   8. Launch step 31 (Rich, `docs/launch-record.md`): onboard the two client websites still waiting, one at a time, by `docs/deploy.md` → Onboarding a client website, path A.
@@ -476,13 +481,13 @@ root
 
   Production data is real: nothing here is cleared after a test. Read it with SQL from the API's Render Shell (`psql -P pager=off "$DATABASE_URL" -c "…"`).
 
-- **Local database baseline** (test rows cleared on 2026-11-29, after #137's test):
+- **Local database baseline** (test rows cleared on 2026-12-26, after #159's test):
   - the admin
   - the test site owner `steviethedogchi@gmail.com`, linked to the active Stevie The Dog website (`media_folder` `steviethedog`)
   - "First Post!", with one paragraph element (slug `welcome-home`, from its header, by #128's backfill)
   - Stevie's posts ability (`live`, from the `backfill_website_ability` migration, and placed `live` by #71's `backfill_placement`); no galleries ability, no galleries, updates or threads (a leftover galleries ability, gallery and two automatic updates from 2026-11-10 deleted on 2026-11-24)
   - no inquiries (the last test inquiry deleted on 2026-11-24) and no website inquiries (#126's six test rows deleted on 2026-11-26)
-  - no staff profiles and no Staff Profiles ability (#137's three test profiles, their links and portfolio images, and the test Staff Profiles and galleries abilities deleted on 2026-11-29)
+  - no staff profiles, FAQs or Staff Profiles, FAQs or galleries abilities (#159's six test FAQs, four staff profiles, three abilities and a test thread deleted on 2026-12-26)
   - the `audit_event` rows from local sign-ins and changes, kept: audit rows are not cleared after a test, locally or in production
 
   Cloudinary `3dwd-dev/steviethedog/` also holds the staging test's uploads, #71's two test gallery images, since staging shares `3dwd-dev`, and the Feature 10 test galleries' images, whose rows were deleted on 2026-10-31, so the next local sweep deletes them, as it does the six Feature 11 shrink-test photos the Feature 13 and #93 test galleries' images, and the 2026-11-10 dev-check gallery's image (its rows deleted on 2026-11-24). Staging data is throwaway: a local `npm run sweep:uploads` deletes them 24 hours after upload, because the local database doesn't reference them. Rich's own `stevie_the_dog` folder at the account's top level is outside both environment roots, so the app never touches it. Two client websites are waiting to onboard.
@@ -495,11 +500,11 @@ root
 
 One entry per merged piece of work, newest first, in one or two sentences: the PR holds the decisions and why. Only the last five stay here; when one drops out, move it to the top of `docs/history.md` → Progress. Add an entry on every branch, and update Now, Next, the baseline and Pending notes to match (Workflow Checklist → Step rhythm).
 
+- **2026-12-26** `feat/faqs` (issue #159; frontend issue #147, `client-kit` `feat/faqs`): FAQs, a fourth ability, with `POST /api/siteOwner/faqs/batch` for a whole FAQ section and `GET /api/public/faqs`; Staff Profiles' cap, order, public gate and restore move to `lib/orderedItems.js` and `restoreOrderedItem` for both, and every site owner content route gains a whole-response test. Additive; one migration (`add_faq`). 1059 tests.
 - **2026-12-25** `feat/paragraph-bullets` (issue #158; frontend issue #145, `client-kit` `feat/paragraph-bullets`): a line starting `- ` in a paragraph, update or thread message is a bullet, and a paragraph renders as `<p>` and `<ul>` blocks side by side, so a list is never inside a `<p>` and a paragraph with no list is one `<p>` as before; contract only, no backend code or migration. Also the owed docs: client websites develop against the production CMS, Good Boys moved to `client-kit`, and the 2026-12-22 release recorded. 980 tests.
 - **2026-12-21** `fix/public-burst-limit` (issue #155; `client-kit` `docs/public-burst-limit`): the public content limit becomes a token bucket, 100 requests at once per website then 30 a minute, so a client website's build, which prerenders in parallel workers, no longer fails with `429`; a refused request spends nothing. Found on Legacy Tattoo's build. 980 tests.
 - **2026-12-18** `chore/code-sweep-fixes-2026-12` (issue #153, from the code sweep `d807f62..be5cd6d`, reminder #142; takes in #150): the post, gallery and staff profile routes share one owned-content lookup (`findOwnedContent`), one image select, shape and writer, an image list builder and a create-time status helper; `failureReason` moves to `lib/errorLog.js` for crops and revalidation too; staff profile guard, ownership and edit tests fill the gaps, and the paragraph speed checks time the fastest of 5 runs. Behaviour-neutral but for the logs. 978 tests.
 - **2026-12-18** `docs/doc-sync-2026-12` (the Documentation Sync, reminder #140; `client-kit` `docs/doc-sync-2026-12`, frontend `docs/doc-sync-2026-12`): this repo's docs caught up with staff profiles (the two crop `remotePatterns` rows are needed for galleries or staff profiles, the public rate limits and the overview name them), Legacy Tattoo's Staff Profiles recorded as live, Toggl paused and the R2 test-backup note dropped; `client-kit`'s guide names staff profiles throughout. Docs only. 955 tests.
-- **2026-12-18** `chore/dependency-audit` (issue #141, the 2026-12 dependency audit): the reminder's four advisories were already fixed (`cross-spawn` on 2026-12-08, `eslint` and `minimatch` by Dependabot #144); `semver` is updated to 7.8.6 past a moderate ReDoS advisory, lockfile only. The self-review's fixes ride along: the `drop_post_slug_default` migration drops `post.slug`'s database default, which no running code needs, the seed logs its error through `describeError`, and five docs mismatches are fixed. 955 tests.
 
 ## Features
 
@@ -526,6 +531,7 @@ New work after the MVP Build Order, one branch → plan → approval → build �
 19. **Website contact form** (`feat/contact-ability`, issue #126): a client website's own contact form sends through `POST /api/public/contact` with its API key, in place of EmailJS; the message is saved and emailed to its site owners with up to 3 photos attached, never stored.
 20. **Staff Profiles** (`feat/staff-profiles`, issue #137): a third ability, a profile per staff member (name, bio, a main photo cropped to the website's square or portrait frame, email, up to 4 links, a portfolio of up to 20 images), at most 15 per website in the site owner's order, read publicly as the team list and one profile by its slug.
 21. **Bulleted lists** (`feat/paragraph-bullets`, issue #158): a line starting `- ` in a paragraph, update or thread message is a bullet; a paragraph renders as `<p>` and `<ul>` blocks side by side (`docs/endpoints.md` → Paragraph formatting).
+22. **FAQs** (`feat/faqs`, issue #159): a fourth ability, a question (plain text) and an answer (paragraph formatting) per FAQ, at most 25 per website in the site owner's order, draft or published with no go-live date, read publicly as one list; built on Staff Profiles' shared order, cap and restore (`lib/orderedItems.js`).
 
 ## Planned Later
 

@@ -9,9 +9,8 @@ const {
   createStaffProfilesSchema,
   updateStaffProfileSchema,
   staffProfileStatusSchema,
-  staffProfileOrderSchema,
 } = require('../../validation/staffProfile');
-const { publishAtSchema, assertPublishAtAllowed } = require('../../validation/fields');
+const { orderSchema, publishAtSchema, assertPublishAtAllowed } = require('../../validation/fields');
 const {
   ownedWebsiteWhere,
   findOwnedContent,
@@ -23,16 +22,14 @@ const { findFreeSlug } = require('../../lib/slug');
 const { IMAGE_SELECT, toImage, writeImages } = require('../../lib/galleryImages');
 const {
   PHOTO_SELECT,
-  STAFF_PROFILE_SUMMARY_SELECT,
   LINKS_SELECT,
   assertPhotoFrame,
-  assertRoomForProfile,
-  nextPosition,
   toPhotoColumns,
   toPhoto,
   staffProfileCrops,
 } = require('../../lib/staffProfiles');
-const { AUDIT_ACTIONS, recordAuditEvent, recordContentEvent } = require('../../lib/audit');
+const { assertRoomForItems, nextPosition, reorderItems } = require('../../lib/orderedItems');
+const { AUDIT_ACTIONS, recordContentEvent } = require('../../lib/audit');
 const { toStatusData, toNewStatusData } = require('../../lib/status');
 const revalidate = require('../../services/revalidate');
 const createCrops = require('../../services/createCrops');
@@ -42,7 +39,6 @@ const router = express.Router();
 const STAFF_PROFILE_NOT_FOUND = 'Staff profile not found.';
 const WEBSITE_NOT_FOUND = 'Website not found.';
 const ADD_STAFF_PROFILES_FIRST = 'Add Staff Profiles to this website first.';
-const INVALID_ORDER = 'Invalid order.';
 
 const STAFF_PROFILE_SELECT = {
   id: true,
@@ -138,8 +134,8 @@ async function insertStaffProfile(tx, req, websiteId, input, position) {
 function createStaffProfiles(req, websiteId, profiles) {
   return prisma.$transaction(
     async (tx) => {
-      await assertRoomForProfile(tx, websiteId, profiles.length);
-      const first = await nextPosition(tx, websiteId);
+      await assertRoomForItems(tx, 'staffProfiles', websiteId, profiles.length);
+      const first = await nextPosition(tx, 'staffProfiles', websiteId);
       const ids = [];
       for (const [index, profile] of profiles.entries()) {
         ids.push(await insertStaffProfile(tx, req, websiteId, profile, first + index));
@@ -216,41 +212,13 @@ router.post('/batch', async (req, res) => {
 // PATCH /api/siteOwner/staffProfiles/order — the team page's order: the website's profiles, every
 // one of them once, first to last.
 router.patch('/order', async (req, res) => {
-  const input = validate(staffProfileOrderSchema, req.body ?? {});
+  const input = validate(orderSchema, req.body ?? {});
 
-  const website = await prisma.website.findFirst({
-    where: { id: input.websiteId, ...ownedWebsiteWhere(req.user.id) },
-    select: { id: true, staffProfiles: { where: { deletedAt: null }, select: { id: true } } },
-  });
-  if (!website) throw new ServerError(404, WEBSITE_NOT_FOUND);
+  const { websiteId, items } = await reorderItems(req, 'staffProfiles', input);
 
-  const storedIds = new Set(website.staffProfiles.map((profile) => profile.id));
-  const isEveryProfileOnce =
-    input.ids.length === storedIds.size &&
-    new Set(input.ids).size === input.ids.length &&
-    input.ids.every((id) => storedIds.has(id));
-  if (!isEveryProfileOnce) throw new ServerError(400, INVALID_ORDER);
-
-  const profiles = await prisma.$transaction(async (tx) => {
-    for (const [position, id] of input.ids.entries()) {
-      await tx.staffProfile.update({ where: { id }, data: { position }, select: { id: true } });
-    }
-    await recordAuditEvent(tx, req, {
-      action: AUDIT_ACTIONS.STAFF_PROFILES_REORDERED,
-      targetType: 'website',
-      targetId: website.id,
-      metadata: { websiteId: website.id },
-    });
-    return tx.staffProfile.findMany({
-      where: { websiteId: website.id, deletedAt: null },
-      orderBy: { position: 'asc' },
-      select: STAFF_PROFILE_SUMMARY_SELECT,
-    });
-  });
-
-  res.json({ data: profiles });
+  res.json({ data: items });
   // The whole team page changes, so the ability's pages are revalidated, not one profile's.
-  revalidate(website.id, { ability: 'staffProfiles' });
+  revalidate(websiteId, { ability: 'staffProfiles' });
 });
 
 // GET /api/siteOwner/staffProfiles/:id — one staff profile with its links and portfolio.

@@ -15,6 +15,8 @@ const {
   imageSrc,
   createGallery,
   createAbility,
+  isoOrNull,
+  toGalleryImage,
   createOwnerWithWebsite,
   sessionCookie,
   assertNoSecrets,
@@ -106,6 +108,32 @@ async function cropRequests() {
   const explicit = fetchCalls(fetchMock, '/image/explicit');
   for (const call of explicit) assert.ok(call.index < revalidation.index);
   return explicit.map((call) => Object.fromEntries(call.options.body));
+}
+
+// The gallery as stored now, in the contract's Gallery shape: what every gallery route answers.
+async function storedGallery(website, id) {
+  const gallery = await prisma.gallery.findUniqueOrThrow({
+    where: { id },
+    include: { images: { orderBy: { position: 'asc' } } },
+  });
+  return {
+    id: gallery.id,
+    websiteId: website.id,
+    websiteName: website.websiteName,
+    galleryName: gallery.galleryName,
+    slug: gallery.slug,
+    title: gallery.title,
+    copy: gallery.copy,
+    status: gallery.status,
+    placement: gallery.placement,
+    requestNote: gallery.requestNote,
+    requestedAt: isoOrNull(gallery.requestedAt),
+    publishAt: isoOrNull(gallery.publishAt),
+    publishedAt: isoOrNull(gallery.publishedAt),
+    createdAt: gallery.createdAt.toISOString(),
+    updatedAt: gallery.updatedAt.toISOString(),
+    images: gallery.images.map(toGalleryImage),
+  };
 }
 
 // A stored gallery image row: no crops unless given.
@@ -555,6 +583,34 @@ describe('POST /api/siteOwner/galleries', () => {
 });
 
 describe('GET /api/siteOwner/galleries/:id', () => {
+  it('returns the whole Gallery as stored', async () => {
+    const { owner, website } = await ownerWithGalleries();
+    const gallery = await createGallery(website, {
+      title: 'Inside',
+      copy: 'Line one\nLine two',
+      placement: 'live',
+      requestNote: 'On the home page',
+      requestedAt: new Date('2026-01-01T00:00:00Z'),
+      images: [
+        storedImage(website, {
+          caption: 'The front room',
+          thumbnailX: 0,
+          thumbnailY: 0,
+          thumbnailWidth: 800,
+          thumbnailHeight: 800,
+        }),
+        storedImage(website, { src: imageSrc(website, 'b'), altText: 'B' }),
+      ],
+    });
+
+    const res = await as(owner, 'get', `/api/siteOwner/galleries/${gallery.id}`);
+
+    assert.equal(res.status, 200);
+    const expected = await storedGallery(website, gallery.id);
+    assert.deepEqual(expected.images[0].thumbnailCrop, { x: 0, y: 0, width: 800, height: 800 });
+    assert.deepEqual(res.body, { data: expected });
+  });
+
   it('returns the gallery with its images in order', async () => {
     const { owner, website } = await ownerWithGalleries();
     const gallery = await createGallery(website, {
@@ -597,6 +653,32 @@ describe('GET /api/siteOwner/galleries/:id', () => {
 });
 
 describe('PATCH /api/siteOwner/galleries/:id', () => {
+  it('returns the whole Gallery as stored after the edit', async () => {
+    const { owner, website } = await ownerWithGalleries();
+    const gallery = await createGallery(website, { images: [storedImage(website)] });
+
+    const res = await as(owner, 'patch', `/api/siteOwner/galleries/${gallery.id}`).send(
+      editGallery(website, {
+        title: 'Inside',
+        copy: 'New copy',
+        images: [
+          image(website, {
+            src: imageSrc(website, 'b'),
+            caption: 'New',
+            thumbnailCrop: { x: 0, y: 0, width: 800, height: 800 },
+            mobileCrop: { x: 0, y: 0, width: 400, height: 800 },
+          }),
+        ],
+      }),
+    );
+
+    assert.equal(res.status, 200);
+    const expected = await storedGallery(website, gallery.id);
+    assert.equal(expected.images[0].caption, 'New');
+    assert.deepEqual(res.body, { data: expected });
+    await revalidationBody();
+  });
+
   it('reorders and updates kept images, deletes missing ones and adds new ones', async () => {
     const { owner, website } = await ownerWithGalleries();
     const gallery = await createGallery(website, {
@@ -758,6 +840,21 @@ describe('PATCH /api/siteOwner/galleries/:id', () => {
 });
 
 describe('PATCH /api/siteOwner/galleries/:id/status', () => {
+  it('returns the whole Gallery as stored after the change', async () => {
+    const { owner, website } = await ownerWithGalleries();
+    const gallery = await createGallery(website, { images: [storedImage(website)] });
+
+    const res = await as(owner, 'patch', `/api/siteOwner/galleries/${gallery.id}/status`).send({
+      status: 'draft',
+    });
+
+    assert.equal(res.status, 200);
+    const expected = await storedGallery(website, gallery.id);
+    assert.equal(expected.status, 'draft');
+    assert.deepEqual(res.body, { data: expected });
+    await revalidationBody();
+  });
+
   it('sets a gallery to draft and back to published, each in the audit log', async () => {
     const { owner, website } = await ownerWithGalleries();
     const gallery = await createGallery(website);
@@ -899,6 +996,21 @@ describe('DELETE /api/siteOwner/galleries/:id', () => {
 });
 
 describe('POST /api/siteOwner/galleries/:id/request', () => {
+  it('returns the whole Gallery as stored after the request', async () => {
+    const { owner, website } = await ownerWithGalleries();
+    const gallery = await createGallery(website, { images: [storedImage(website)] });
+
+    const res = await as(owner, 'post', `/api/siteOwner/galleries/${gallery.id}/request`).send({
+      requestNote: 'On the Portfolio page',
+    });
+
+    assert.equal(res.status, 200);
+    const expected = await storedGallery(website, gallery.id);
+    assert.equal(expected.placement, 'requested');
+    assert.equal(expected.requestNote, 'On the Portfolio page');
+    assert.deepEqual(res.body, { data: expected });
+  });
+
   it("saves the note, puts the gallery's placement to requested, and leaves the ability", async () => {
     for (const status of ['added', 'live']) {
       await resetState();
@@ -972,6 +1084,25 @@ describe('POST /api/siteOwner/galleries/:id/request', () => {
 });
 
 describe('PATCH /api/siteOwner/galleries/:id/request', () => {
+  it('returns the whole Gallery as stored after the new note', async () => {
+    const { owner, website } = await ownerWithGalleries();
+    const gallery = await createGallery(website, {
+      requestNote: 'On the home page',
+      requestedAt: new Date(Date.now() - 60 * 60 * 1000),
+      placement: 'live',
+    });
+
+    const res = await as(owner, 'patch', `/api/siteOwner/galleries/${gallery.id}/request`).send({
+      requestNote: 'On the Portfolio page',
+    });
+
+    assert.equal(res.status, 200);
+    const expected = await storedGallery(website, gallery.id);
+    assert.equal(expected.placement, 'requested');
+    assert.equal(expected.requestNote, 'On the Portfolio page');
+    assert.deepEqual(res.body, { data: expected });
+  });
+
   it('replaces the note and puts a live gallery back to requested, leaving the ability', async () => {
     const lastRequest = new Date(Date.now() - 60 * 60 * 1000);
     const { owner, website } = await createOwnerWithWebsite();
@@ -1170,6 +1301,21 @@ describe('gallery publishedAt (when it went live)', () => {
 });
 
 describe('PATCH /api/siteOwner/galleries/:id/publishAt', () => {
+  it('returns the whole Gallery as stored after setting the date', async () => {
+    const { owner, website } = await ownerWithGalleries();
+    const gallery = await createGallery(website, { status: 'draft' });
+    const publishAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+    const res = await as(owner, 'patch', `/api/siteOwner/galleries/${gallery.id}/publishAt`).send({
+      publishAt,
+    });
+
+    assert.equal(res.status, 200);
+    const expected = await storedGallery(website, gallery.id);
+    assert.equal(expected.publishAt, publishAt);
+    assert.deepEqual(res.body, { data: expected });
+  });
+
   it("sets and clears a draft gallery's go-live date and records gallery.updated", async () => {
     const { owner, website } = await ownerWithGalleries();
     const gallery = await createGallery(website, { status: 'draft' });

@@ -51,6 +51,14 @@ enum StaffProfileStatus {
   @@map("staff_profile_status")
 }
 
+// Whether an FAQ is live on its client website.
+enum FaqStatus {
+  draft
+  published
+
+  @@map("faq_status")
+}
+
 // The shape every staff profile's main photo is cropped to on one website: square (1:1) or
 // portrait (4:5). Chosen when Staff Profiles is added, and never changed.
 enum ProfileFrame {
@@ -61,11 +69,12 @@ enum ProfileFrame {
 }
 
 // The abilities a website can have (CLAUDE.md → Features, Abilities). Every website has posts;
-// galleries and staff profiles are added by the site owner.
+// galleries, staff profiles and FAQs are added by the site owner.
 enum AbilityKind {
   posts
   galleries
   staffProfiles
+  faqs
 
   @@map("ability_kind")
 }
@@ -134,6 +143,7 @@ model Website {
   posts           Post[]
   galleries       Gallery[]
   staffProfiles   StaffProfile[]
+  faqs            Faq[]
   abilities       WebsiteAbility[]
   inquiries       WebsiteInquiry[]
 
@@ -312,6 +322,27 @@ model StaffProfile {
   @@map("staff_profile")
 }
 
+// One question and answer on a client website's FAQ section: the published ones show in position
+// order. At most 25 per website, deleted ones not counted.
+model Faq {
+  id          String    @id @default(uuid(7))
+  websiteId   String    @map("website_id")
+  position    Int // the site owner's order; a new or restored FAQ goes last
+  question    String // plain text: each client website styles it
+  answer      String    @db.Text // paragraph formatting (docs/endpoints.md → Paragraph formatting)
+  status      FaqStatus @default(published)
+  publishedAt DateTime? @map("published_at") // when it last went from draft to published; null while a draft
+  deletedAt   DateTime? @map("deleted_at") // gone from every route but Recently Deleted and its restore (30 days)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  website Website @relation(fields: [websiteId], references: [id])
+
+  @@index([websiteId, deletedAt]) // Recently Deleted: filtered and sorted by deletedAt
+  @@index([websiteId, position])
+  @@map("faq")
+}
+
 // One of a staff profile's links (at most 4), shown in position order.
 model StaffProfileLink {
   id             String @id @default(uuid(7))
@@ -467,7 +498,7 @@ model AuditEvent {
   action     String // one of the AUDIT_ACTIONS in lib/audit.js
   actorId    String?  @map("actor_id") // the signed-in account; null for a failed login with no account, a scheduled publish, or an inquiry
   actorEmail String?  @map("actor_email") // the actor's email, readable at a glance; null for an unverified token, a scheduled publish, or an inquiry
-  targetType String?  @map("target_type") // 'account', 'website', 'post', 'gallery', 'ability', 'notification', 'thread', 'inquiry', 'website_inquiry' or 'staffProfile'
+  targetType String?  @map("target_type") // 'account', 'website', 'post', 'gallery', 'ability', 'notification', 'thread', 'inquiry', 'website_inquiry', 'staffProfile' or 'faq'
   targetId   String?  @map("target_id")
   metadata   Json?
   ip         String?

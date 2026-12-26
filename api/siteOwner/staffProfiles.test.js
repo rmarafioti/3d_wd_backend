@@ -14,6 +14,9 @@ const {
   imageSrc,
   createStaffProfile,
   createAbility,
+  isoOrNull,
+  cropOf,
+  toGalleryImage,
   createOwnerWithWebsite,
   sessionCookie,
   assertNoSecrets,
@@ -73,6 +76,57 @@ function image(website, overrides = {}) {
 // A stored portfolio image row: no crops unless given.
 function storedImage(website, overrides = {}) {
   return { src: imageSrc(website), width: 1200, height: 800, altText: 'A', ...overrides };
+}
+
+// The profile as stored now, in the contract's StaffProfile shape: what every profile route
+// answers.
+async function storedProfile(website, id) {
+  const profile = await prisma.staffProfile.findUniqueOrThrow({
+    where: { id },
+    include: {
+      links: { orderBy: { position: 'asc' } },
+      portfolio: { orderBy: { position: 'asc' } },
+    },
+  });
+  const photo = profile.photoSrc && {
+    src: profile.photoSrc,
+    width: profile.photoWidth,
+    height: profile.photoHeight,
+    altText: profile.photoAltText,
+    crop: cropOf(profile, 'photoCrop'),
+  };
+  return {
+    id: profile.id,
+    websiteId: website.id,
+    websiteName: website.websiteName,
+    name: profile.name,
+    slug: profile.slug,
+    bio: profile.bio,
+    email: profile.email,
+    emailText: profile.emailText,
+    photo,
+    links: profile.links.map(({ text, url }) => ({ text, url })),
+    status: profile.status,
+    publishAt: isoOrNull(profile.publishAt),
+    publishedAt: isoOrNull(profile.publishedAt),
+    createdAt: profile.createdAt.toISOString(),
+    updatedAt: profile.updatedAt.toISOString(),
+    portfolio: profile.portfolio.map(toGalleryImage),
+  };
+}
+
+// A stored profile's main photo columns: photo(website) as the row holds it.
+function storedPhoto(website) {
+  return {
+    photoSrc: imageSrc(website, 'photo'),
+    photoWidth: 1000,
+    photoHeight: 1250,
+    photoAltText: 'Jess smiling',
+    photoCropX: 0,
+    photoCropY: 100,
+    photoCropWidth: 1000,
+    photoCropHeight: 1000,
+  };
 }
 
 // The full edit body: every field sent; override any.
@@ -164,6 +218,33 @@ describe('site owner staff profile route guards', () => {
 });
 
 describe('POST /api/siteOwner/staffProfiles', () => {
+  it('returns the whole StaffProfile as stored for a profile with every part', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+
+    const res = await as(owner, 'post', '/api/siteOwner/staffProfiles').send({
+      websiteId: website.id,
+      name: 'Jess Rivera',
+      bio: 'Groomer.',
+      email: 'jess@example.com',
+      emailText: 'Email me',
+      photo: photo(website),
+      links: [{ text: 'Instagram', url: 'https://instagram.com/jess' }],
+      portfolio: [
+        image(website, {
+          caption: 'First',
+          thumbnailCrop: { x: 0, y: 0, width: 800, height: 800 },
+        }),
+      ],
+    });
+
+    assert.equal(res.status, 201);
+    const expected = await storedProfile(website, res.body.data.id);
+    assert.deepEqual(expected.photo, photo(website));
+    assert.equal(expected.emailText, 'Email me');
+    assert.deepEqual(res.body, { data: expected });
+    await revalidationBody();
+  });
+
   it('creates a profile with only a name, its slug from the name, every other part empty', async () => {
     const { owner, website } = await ownerWithStaffProfiles();
 
@@ -546,6 +627,33 @@ describe('POST /api/siteOwner/staffProfiles', () => {
 });
 
 describe('GET /api/siteOwner/staffProfiles/:id', () => {
+  it('returns the whole StaffProfile as stored', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const profile = await createStaffProfile(website, {
+      bio: 'Groomer.',
+      email: 'jess@example.com',
+      emailText: 'Email me',
+      ...storedPhoto(website),
+      links: [{ text: 'Instagram', url: 'https://instagram.com/jess' }],
+      portfolio: [
+        storedImage(website, {
+          caption: 'First',
+          thumbnailX: 0,
+          thumbnailY: 0,
+          thumbnailWidth: 800,
+          thumbnailHeight: 800,
+        }),
+      ],
+    });
+
+    const res = await as(owner, 'get', `/api/siteOwner/staffProfiles/${profile.id}`);
+
+    assert.equal(res.status, 200);
+    const expected = await storedProfile(website, profile.id);
+    assert.deepEqual(expected.photo, photo(website));
+    assert.deepEqual(res.body, { data: expected });
+  });
+
   it('returns the profile with its links and portfolio in order', async () => {
     const { owner, website } = await ownerWithStaffProfiles();
     const profile = await createStaffProfile(website, {
@@ -587,6 +695,28 @@ describe('GET /api/siteOwner/staffProfiles/:id', () => {
 });
 
 describe('PATCH /api/siteOwner/staffProfiles/:id', () => {
+  it('returns the whole StaffProfile as stored after the edit', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const profile = await createStaffProfile(website);
+
+    const res = await as(owner, 'patch', `/api/siteOwner/staffProfiles/${profile.id}`).send(
+      editProfile({
+        bio: 'Groomer.',
+        email: 'jess@example.com',
+        emailText: 'Email me',
+        photo: photo(website),
+        links: [{ text: 'Instagram', url: 'https://instagram.com/jess' }],
+        portfolio: [image(website, { caption: 'First' })],
+      }),
+    );
+
+    assert.equal(res.status, 200);
+    const expected = await storedProfile(website, profile.id);
+    assert.equal(expected.portfolio[0].caption, 'First');
+    assert.deepEqual(res.body, { data: expected });
+    await revalidationBody();
+  });
+
   it('replaces the links, reorders, updates, deletes and adds portfolio images, and keeps the slug', async () => {
     const { owner, website } = await ownerWithStaffProfiles();
     const profile = await createStaffProfile(website, {
@@ -782,6 +912,36 @@ describe('PATCH /api/siteOwner/staffProfiles/:id', () => {
 });
 
 describe('PATCH /api/siteOwner/staffProfiles/:id/status', () => {
+  it('returns the whole StaffProfile as stored after the change', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const profile = await createStaffProfile(website, {
+      bio: 'Groomer.',
+      email: 'jess@example.com',
+      emailText: 'Email me',
+      ...storedPhoto(website),
+      links: [{ text: 'Instagram', url: 'https://instagram.com/jess' }],
+      portfolio: [
+        storedImage(website, {
+          caption: 'First',
+          thumbnailX: 0,
+          thumbnailY: 0,
+          thumbnailWidth: 800,
+          thumbnailHeight: 800,
+        }),
+      ],
+    });
+
+    const res = await as(owner, 'patch', `/api/siteOwner/staffProfiles/${profile.id}/status`).send({
+      status: 'draft',
+    });
+
+    assert.equal(res.status, 200);
+    const expected = await storedProfile(website, profile.id);
+    assert.equal(expected.status, 'draft');
+    assert.deepEqual(res.body, { data: expected });
+    await revalidationBody();
+  });
+
   it('sets a profile to draft and back to published, each in the audit log', async () => {
     const { owner, website } = await ownerWithStaffProfiles();
     const profile = await createStaffProfile(website);
@@ -830,6 +990,25 @@ describe('PATCH /api/siteOwner/staffProfiles/:id/status', () => {
 });
 
 describe('PATCH /api/siteOwner/staffProfiles/:id/publishAt', () => {
+  it('returns the whole StaffProfile as stored after setting the date', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const profile = await createStaffProfile(website, { status: 'draft', bio: 'Groomer.' });
+    const publishAt = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+
+    const res = await as(
+      owner,
+      'patch',
+      `/api/siteOwner/staffProfiles/${profile.id}/publishAt`,
+    ).send({
+      publishAt,
+    });
+
+    assert.equal(res.status, 200);
+    const expected = await storedProfile(website, profile.id);
+    assert.equal(expected.publishAt, publishAt);
+    assert.deepEqual(res.body, { data: expected });
+  });
+
   it("sets and clears a draft profile's go-live date and records staff_profile.updated", async () => {
     const { owner, website } = await ownerWithStaffProfiles();
     const profile = await createStaffProfile(website, { status: 'draft' });
@@ -926,6 +1105,49 @@ describe('DELETE /api/siteOwner/staffProfiles/:id', () => {
 });
 
 describe('PATCH /api/siteOwner/staffProfiles/order', () => {
+  it('returns each StaffProfileSummary whole, in the new order', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+    const publishedAt = new Date('2026-01-01T00:00:00Z');
+    const publishAt = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const first = await createStaffProfile(website, { name: 'First', slug: 'first', publishedAt });
+    const second = await createStaffProfile(website, {
+      name: 'Second',
+      slug: 'second',
+      status: 'draft',
+      publishAt,
+    });
+
+    const res = await as(owner, 'patch', '/api/siteOwner/staffProfiles/order').send({
+      websiteId: website.id,
+      ids: [second.id, first.id],
+    });
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, {
+      data: [
+        {
+          id: second.id,
+          name: 'Second',
+          slug: 'second',
+          status: 'draft',
+          publishAt: publishAt.toISOString(),
+          publishedAt: null,
+          createdAt: second.createdAt.toISOString(),
+        },
+        {
+          id: first.id,
+          name: 'First',
+          slug: 'first',
+          status: 'published',
+          publishAt: null,
+          publishedAt: '2026-01-01T00:00:00.000Z',
+          createdAt: first.createdAt.toISOString(),
+        },
+      ],
+    });
+    await revalidationBody();
+  });
+
   it('sets the order, returns the summaries in it, records one event and revalidates the team page', async () => {
     const { owner, website } = await ownerWithStaffProfiles();
     const first = await createStaffProfile(website, { name: 'First' });
@@ -1019,6 +1241,39 @@ describe('POST /api/siteOwner/staffProfiles/batch', () => {
       ...overrides,
     });
   }
+
+  it('returns each StaffProfile whole, as stored, in list order', async () => {
+    const { owner, website } = await ownerWithStaffProfiles();
+
+    const res = await sendStaff(owner, website, {
+      status: 'draft',
+      profiles: [
+        {
+          name: 'Jess Rivera',
+          bio: 'Groomer.',
+          email: 'jess@example.com',
+          emailText: 'Email me',
+          photo: photo(website),
+          links: [{ text: 'Instagram', url: 'https://instagram.com/jess' }],
+          portfolio: [image(website, { caption: 'First' })],
+        },
+        { name: 'Sam' },
+      ],
+    });
+
+    assert.equal(res.status, 201);
+    const stored = await prisma.staffProfile.findMany({ orderBy: { position: 'asc' } });
+    const expected = await Promise.all(stored.map((row) => storedProfile(website, row.id)));
+    assert.deepEqual(
+      expected.map((profile) => [profile.name, profile.status]),
+      [
+        ['Jess Rivera', 'draft'],
+        ['Sam', 'draft'],
+      ],
+    );
+    assert.deepEqual(res.body, { data: expected });
+    await revalidationBody();
+  });
 
   it('creates the staff in list order after the existing profiles, one event each and one revalidation', async () => {
     const { owner, website } = await ownerWithStaffProfiles();

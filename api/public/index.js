@@ -1,5 +1,5 @@
 // Public routes, mounted at /api/public: a client website's published posts, its galleries by slug,
-// its staff profiles and its contact form, called server-side with its API key.
+// its staff profiles, its FAQs and its contact form, called server-side with its API key.
 const express = require('express');
 const prisma = require('../../prisma');
 const requireApiKey = require('../../middleware/requireApiKey');
@@ -18,6 +18,7 @@ const {
   LINKS_SELECT,
   toPublicPhoto,
 } = require('../../lib/staffProfiles');
+const { shownOnceLiveWhere } = require('../../lib/orderedItems');
 const { validate } = require('../../validation/validate');
 const { websiteContactSchema } = require('../../validation/contact');
 const { AUDIT_ACTIONS, recordAuditEvent } = require('../../lib/audit');
@@ -28,14 +29,6 @@ router.use(invalidApiKeyRateLimit, requireApiKey, publicApiRateLimit);
 
 const GALLERY_NOT_FOUND = 'Gallery not found.';
 const STAFF_PROFILE_NOT_FOUND = 'Staff profile not found.';
-// Staff Profiles show only once the admin has set the ability live, while it is on and not removed.
-const STAFF_PROFILES_SHOWN = {
-  website: {
-    abilities: {
-      some: { kind: 'staffProfiles', status: 'live', turnedOn: true, removedAt: null },
-    },
-  },
-};
 // Up to 3 photos of at most 1 MB, sent as base64 (a third larger), plus the text fields. app.js
 // skips its 256 KB parser for this route, so the key is checked before a large body is read.
 const parseContactBody = express.json({ limit: '5mb' });
@@ -131,7 +124,7 @@ router.get('/staffProfiles', async (req, res) => {
       websiteId: req.website.id,
       status: 'published',
       deletedAt: null,
-      ...STAFF_PROFILES_SHOWN,
+      ...shownOnceLiveWhere('staffProfiles'),
     },
     orderBy: { position: 'asc' },
     select: { id: true, slug: true, name: true, ...PHOTO_SELECT, links: LINKS_SELECT },
@@ -147,6 +140,24 @@ router.get('/staffProfiles', async (req, res) => {
   res.json({ data });
 });
 
+// GET /api/public/faqs — the FAQ section: the website's published FAQs (never a deleted one) in the
+// site owner's order; none while FAQs isn't live and on. A website is capped at 25, so the list is
+// whole, not paged. The answer is returned as stored, its paragraph formatting for the website to
+// render.
+router.get('/faqs', async (req, res) => {
+  const faqs = await prisma.faq.findMany({
+    where: {
+      websiteId: req.website.id,
+      status: 'published',
+      deletedAt: null,
+      ...shownOnceLiveWhere('faqs'),
+    },
+    orderBy: { position: 'asc' },
+    select: { id: true, question: true, answer: true },
+  });
+  res.json({ data: faqs });
+});
+
 // GET /api/public/staffProfiles/:slug — one published staff profile with everything: bio, email,
 // photo, links and its portfolio in order. Image ids are never returned here.
 router.get('/staffProfiles/:slug', async (req, res) => {
@@ -156,7 +167,7 @@ router.get('/staffProfiles/:slug', async (req, res) => {
       slug: req.params.slug,
       status: 'published',
       deletedAt: null,
-      ...STAFF_PROFILES_SHOWN,
+      ...shownOnceLiveWhere('staffProfiles'),
     },
     select: {
       id: true,

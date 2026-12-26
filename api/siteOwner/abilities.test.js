@@ -15,6 +15,7 @@ const {
   createPost,
   createGallery,
   createStaffProfile,
+  createFaq,
   createAbility,
   createOwnerWithWebsite,
   sessionCookie,
@@ -205,7 +206,7 @@ describe('POST /api/siteOwner/abilities', () => {
         message: VALIDATION_FAILED,
         fields: {
           websiteId: 'Website is required.',
-          kind: 'Choose posts, galleries or staff profiles.',
+          kind: 'Choose posts, galleries, staff profiles or FAQs.',
         },
       },
     });
@@ -274,6 +275,32 @@ describe('POST /api/siteOwner/abilities', () => {
 });
 
 describe('POST /api/siteOwner/abilities/:id/request', () => {
+  it('returns the whole Ability as stored after the request', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const ability = await createAbility(website, 'staffProfiles', { frame: 'portrait' });
+
+    const res = await as(owner, 'post', `/api/siteOwner/abilities/${ability.id}/request`).send({
+      requestNote: 'On the Team page',
+    });
+
+    assert.equal(res.status, 200);
+    const stored = await prisma.websiteAbility.findUniqueOrThrow({ where: { id: ability.id } });
+    assert.deepEqual(res.body, {
+      data: {
+        id: ability.id,
+        kind: 'staffProfiles',
+        status: 'added',
+        turnedOn: true,
+        placement: 'requested',
+        frame: 'portrait',
+        requestNote: 'On the Team page',
+        requestedAt: stored.requestedAt.toISOString(),
+        createdAt: stored.createdAt.toISOString(),
+        updatedAt: stored.updatedAt.toISOString(),
+      },
+    });
+  });
+
   it("requests posts' placement with its note, keeping the status and the note out of the audit log", async () => {
     const { owner, website } = await createOwnerWithWebsite();
     const ability = await createAbility(website, 'posts');
@@ -372,6 +399,37 @@ describe('POST /api/siteOwner/abilities/:id/request', () => {
 });
 
 describe('PATCH /api/siteOwner/abilities/:id/request', () => {
+  it('returns the whole Ability as stored after the new note', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const ability = await createAbility(website, 'faqs', {
+      status: 'live',
+      placement: 'live',
+      requestNote: 'On the home page',
+      requestedAt: new Date(Date.now() - DAY_MS),
+    });
+
+    const res = await as(owner, 'patch', `/api/siteOwner/abilities/${ability.id}/request`).send({
+      requestNote: 'On the FAQ page',
+    });
+
+    assert.equal(res.status, 200);
+    const stored = await prisma.websiteAbility.findUniqueOrThrow({ where: { id: ability.id } });
+    assert.deepEqual(res.body, {
+      data: {
+        id: ability.id,
+        kind: 'faqs',
+        status: 'live',
+        turnedOn: true,
+        placement: 'requested',
+        frame: null,
+        requestNote: 'On the FAQ page',
+        requestedAt: stored.requestedAt.toISOString(),
+        createdAt: stored.createdAt.toISOString(),
+        updatedAt: stored.updatedAt.toISOString(),
+      },
+    });
+  });
+
   it('replaces the note of live posts and puts their placement back to requested, recording the edit', async () => {
     const lastRequest = new Date(Date.now() - DAY_MS);
     const { owner, website } = await createOwnerWithWebsite();
@@ -801,5 +859,96 @@ describe('Staff Profiles ability', () => {
     assert.equal(again.status, 409);
     const [, options] = fetchMock.mock.calls[0].arguments;
     assert.match(JSON.parse(options.body).subject, /^New request: Staff Profiles on /);
+  });
+});
+
+describe('FAQs ability', () => {
+  it('adds FAQs, with no frame', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+
+    const res = await as(owner, 'post', '/api/siteOwner/abilities').send({
+      websiteId: website.id,
+      kind: 'faqs',
+      frame: 'square',
+    });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.body.data.kind, 'faqs');
+    assert.equal(res.body.data.status, 'added');
+    assert.equal(res.body.data.placement, null);
+    assert.equal(res.body.data.frame, null);
+  });
+
+  it('keeps its placement when added back, and restores the FAQs its removal deleted', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const removedAt = new Date(Date.now() - 29 * DAY_MS);
+    const ability = await createAbility(website, 'faqs', {
+      status: 'live',
+      placement: 'live',
+      removedAt,
+    });
+    const removedWithIt = await createFaq(website, { deletedAt: removedAt });
+    await createFaq(website, { deletedAt: new Date(removedAt.getTime() - 1000) });
+
+    const res = await as(owner, 'post', '/api/siteOwner/abilities').send({
+      websiteId: website.id,
+      kind: 'faqs',
+    });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.body.data.id, ability.id);
+    assert.equal(res.body.data.placement, 'live');
+    const faqs = await prisma.faq.findMany({ where: { deletedAt: null } });
+    assert.deepEqual(
+      faqs.map((faq) => faq.id),
+      [removedWithIt.id],
+    );
+    assert.deepEqual((await auditEvents())[0], {
+      action: 'faq.restored',
+      actorId: owner.id,
+      actorEmail: owner.email,
+      targetType: 'faq',
+      targetId: removedWithIt.id,
+      metadata: { websiteId: website.id },
+    });
+    assert.deepEqual(await revalidationBody(), { websiteId: website.id, ability: 'faqs' });
+  });
+
+  it("removes FAQs, deleting the website's FAQs with the same time", async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    const ability = await createAbility(website, 'faqs');
+    const faq = await createFaq(website);
+
+    const res = await as(owner, 'delete', `/api/siteOwner/abilities/${ability.id}`);
+
+    assert.equal(res.status, 204);
+    const removed = await prisma.websiteAbility.findUniqueOrThrow({ where: { id: ability.id } });
+    const deleted = await prisma.faq.findUniqueOrThrow({ where: { id: faq.id } });
+    assert.equal(deleted.deletedAt.getTime(), removed.removedAt.getTime());
+    assert.deepEqual(
+      (await auditEvents()).map((event) => event.action),
+      ['faq.deleted', 'ability.removed'],
+    );
+    assert.deepEqual(await revalidationBody(), { websiteId: website.id, ability: 'faqs' });
+  });
+
+  it('takes its request form on the ability, as posts do, and emails the admin naming FAQs', async (t) => {
+    process.env.RESEND_API_KEY = 're_test_key';
+    t.after(() => delete process.env.RESEND_API_KEY);
+    await createAdmin({ email: 'rich@example.com' });
+    const { owner, website } = await createOwnerWithWebsite();
+    const ability = await createAbility(website, 'faqs');
+    const path = `/api/siteOwner/abilities/${ability.id}/request`;
+
+    const sent = await as(owner, 'post', path).send({ requestNote: 'Under the services list' });
+    await waitFor(() => assert.equal(fetchMock.mock.callCount(), 1));
+    const again = await as(owner, 'post', path).send({ requestNote: 'Again' });
+
+    assert.equal(sent.status, 200);
+    assert.equal(sent.body.data.placement, 'requested');
+    assert.equal(sent.body.data.requestNote, 'Under the services list');
+    assert.equal(again.status, 409);
+    const [, options] = fetchMock.mock.calls[0].arguments;
+    assert.match(JSON.parse(options.body).subject, /^New request: FAQs on /);
   });
 });
