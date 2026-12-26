@@ -144,9 +144,9 @@ Table website_ability {
   turned_on    bool     [not null, default: true]  // the site owner's switch: off hides its content publicly
   request_note string   [null]       // the request form: where on the site it goes
   requested_at datetime [null]
-  placement    placement [null]      // posts and staff profiles: requested → live; null until the form is sent
+  placement    placement [null]      // posts, staff profiles and FAQs: requested → live; null until the form is sent
   frame        profile_frame [null]  // staff profiles only (a CHECK makes it required there): square or portrait, set on the first add, never changed
-  removed_at   datetime [null]       // galleries and staff profiles; set by Remove, cleared when added again
+  removed_at   datetime [null]       // galleries, staff profiles and FAQs; set by Remove, cleared when added again
   created_at   datetime [not null, default: now()]
   updated_at   datetime [not null]
 
@@ -182,6 +182,24 @@ Table staff_profile {            // one staff member: the team page lists them, 
   indexes {
     (website_id, slug) [unique]  // deleted profiles included, so a slug is never reused
     (status, publish_at)
+    (website_id, deleted_at)
+    (website_id, position)
+  }
+}
+
+Table faq {                      // one question and answer: the FAQ section lists the published ones in order
+  id           string   [primary key, default: uuid v7]
+  website_id   string   [not null]
+  position     integer  [not null]   // the site owner's order; a new or restored FAQ goes last
+  question     string   [not null]   // plain text
+  answer       text     [not null]   // paragraph formatting, line breaks kept
+  status       faq_status [not null, default: 'published']
+  published_at datetime [null]
+  deleted_at   datetime [null]       // soft delete; restorable for 30 days
+  created_at   datetime [not null, default: now()]
+  updated_at   datetime [not null]
+
+  indexes {
     (website_id, deleted_at)
     (website_id, position)
   }
@@ -284,7 +302,7 @@ Table audit_event {
   action      string   [not null]  // e.g. post.updated (docs/endpoints.md → Audit Log)
   actor_id    string   [null]      // the signed-in account; null for a failed login with no account, a scheduled publish or either kind of inquiry
   actor_email string   [null]      // the actor's email, readable at a glance; null for an unverified token, a scheduled publish or either kind of inquiry
-  target_type string   [null]      // account, website, post, gallery, ability, notification, thread, inquiry, website_inquiry or staffProfile
+  target_type string   [null]      // account, website, post, gallery, ability, notification, thread, inquiry, website_inquiry, staffProfile or faq
   target_id   string   [null]
   metadata    json     [null]      // never a key, secret, token, header or post content
   ip          string   [null]
@@ -348,10 +366,16 @@ Enum staff_profile_status {
   published
 }
 
+Enum faq_status {
+  draft
+  published
+}
+
 Enum ability_kind {
   posts
   galleries
   staffProfiles
+  faqs
 }
 
 Enum profile_frame {  // a Staff Profiles ability's main photo shape
@@ -399,6 +423,7 @@ Ref: website_ability.website_id > website.id // a website has one row per abilit
 Ref: staff_profile.website_id > website.id   // a website can have up to 15 staff profiles
 Ref: staff_profile_link.staff_profile_id > staff_profile.id
 Ref: portfolio_image.staff_profile_id > staff_profile.id
+Ref: faq.website_id > website.id             // a website can have up to 25 FAQs
 Ref: notification.created_by > account.id
 Ref: notification_recipient.notification_id > notification.id
 Ref: notification_recipient.account_id > account.id
@@ -412,7 +437,7 @@ Ref: website_inquiry.website_id > website.id
 
 ### Prisma conventions
 
-- Use the current stable Prisma. Models are PascalCase singular (`Account`, `Website`, `AccountWebsite`, `Post`, `Element`, `Image`, `Gallery`, `GalleryImage`, `StaffProfile`, `StaffProfileLink`, `PortfolioImage`, `WebsiteAbility`, `AuditEvent`, `Notification`, `NotificationRecipient`, `Thread`, `ThreadMessage`, `Inquiry`) mapped to the snake_case tables above with `@@map`.
+- Use the current stable Prisma. Models are PascalCase singular (`Account`, `Website`, `AccountWebsite`, `Post`, `Element`, `Image`, `Gallery`, `GalleryImage`, `StaffProfile`, `StaffProfileLink`, `PortfolioImage`, `Faq`, `WebsiteAbility`, `AuditEvent`, `Notification`, `NotificationRecipient`, `Thread`, `ThreadMessage`, `Inquiry`) mapped to the snake_case tables above with `@@map`.
 - Every snake_case column has a camelCase field with `@map` (e.g. `apiKeyHash String @unique @map("api_key_hash")`), so nothing snake_case ever reaches an API response.
 - Every `id`: `String @id @default(uuid(7))`. UUIDv7 is time-ordered, so `orderBy: { id: 'asc' }` returns rows in the order they were created.
 - A post's body is its `element` rows, and a gallery's images its `gallery_image` rows, both read with `orderBy: { position: 'asc' }`. Elements are reordered on edit, so they carry an explicit `position` instead of relying on id order; an image's place in the post is its element's position.

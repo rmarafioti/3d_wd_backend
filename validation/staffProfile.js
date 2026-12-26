@@ -1,5 +1,5 @@
-// Zod schemas for staff profiles: create one or a whole staff, edit, status and the team page's
-// order (docs/endpoints.md → Validation rules).
+// Zod schemas for staff profiles: create one or a whole staff, edit and status (docs/endpoints.md →
+// Validation rules). Their order is orderSchema (validation/fields.js).
 const { z } = require('zod');
 const {
   requiredText,
@@ -112,13 +112,6 @@ const updateStaffProfileSchema = z.object({
 
 const staffProfileStatusSchema = z.object({ status });
 
-// The team page's order: every one of the website's profiles, each once. That the list is exactly
-// those is checked by the route.
-const staffProfileOrderSchema = z.object({
-  websiteId,
-  ids: z.array(z.string({ error: 'Invalid order.' }), { error: 'Invalid order.' }),
-});
-
 module.exports = {
   MAX_STAFF_PROFILES,
   PHOTO_CROP_MESSAGE,
@@ -126,5 +119,4 @@ module.exports = {
   createStaffProfilesSchema,
   updateStaffProfileSchema,
   staffProfileStatusSchema,
-  staffProfileOrderSchema,
 };

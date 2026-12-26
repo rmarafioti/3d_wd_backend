@@ -21,6 +21,7 @@ const {
   createPost,
   createGallery,
   createStaffProfile,
+  createFaq,
   createAbility,
   assertNoSecrets,
 } = require('../../testing/helpers');
@@ -764,5 +765,69 @@ describe('GET /api/public/staffProfiles/:slug', () => {
       assert.equal(res.status, 404, slug);
       assert.deepEqual(res.body, STAFF_PROFILE_NOT_FOUND);
     }
+  });
+});
+
+function fetchFaqs(apiKey) {
+  return request(app).get('/api/public/faqs').set('Authorization', `Bearer ${apiKey}`);
+}
+
+// A website whose FAQs ability is live and on, unless overridden.
+async function websiteWithFaqs(abilityOverrides = {}) {
+  const created = await createWebsite();
+  await createAbility(created.website, 'faqs', {
+    status: 'live',
+    placement: 'live',
+    ...abilityOverrides,
+  });
+  return created;
+}
+
+describe('GET /api/public/faqs', () => {
+  it("returns the website's published FAQs in the owner's order, the answer as stored", async () => {
+    const { website, apiKey } = await websiteWithFaqs();
+    const second = await createFaq(website, { position: 2, question: 'Second?', answer: 'B.' });
+    const first = await createFaq(website, {
+      position: 0,
+      question: 'First?',
+      answer: 'We do:\n- **cats**\n- dogs',
+    });
+    await createFaq(website, { position: 1, status: 'draft' });
+    await createFaq(website, { position: 3, deletedAt: new Date() });
+    const { website: other } = await websiteWithFaqs();
+    await createFaq(other);
+
+    const res = await fetchFaqs(apiKey);
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, {
+      data: [
+        { id: first.id, question: 'First?', answer: 'We do:\n- **cats**\n- dogs' },
+        { id: second.id, question: 'Second?', answer: 'B.' },
+      ],
+    });
+    await assertNoSecrets(res.body);
+  });
+
+  it('returns an empty list while FAQs is added but not live, turned off, or removed', async () => {
+    for (const overrides of [
+      { status: 'added', placement: 'requested' },
+      { turnedOn: false },
+      { removedAt: new Date() },
+    ]) {
+      const { website, apiKey } = await websiteWithFaqs(overrides);
+      await createFaq(website);
+
+      const res = await fetchFaqs(apiKey);
+
+      assert.deepEqual(res.body, { data: [] }, JSON.stringify(overrides));
+    }
+  });
+
+  it('returns 401 without a valid API key', async () => {
+    const res = await request(app).get('/api/public/faqs').set('Authorization', 'Bearer nope');
+
+    assert.equal(res.status, 401);
+    assert.deepEqual(res.body, INVALID_KEY);
   });
 });

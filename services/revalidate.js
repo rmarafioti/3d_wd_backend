@@ -1,4 +1,4 @@
-// Tells a client website to regenerate its pages after a post, gallery or ability changed, by
+// Tells a client website to regenerate its pages after its content or an ability changed, by
 // calling POST {website.url}/api/revalidate. Fire-and-forget: it never rejects.
 const prisma = require('../prisma');
 const { decryptSecret } = require('../lib/crypto');
@@ -13,7 +13,7 @@ function revalidationFailed(websiteId, reason) {
   reportWarning(message, ['revalidation', websiteId]);
 }
 
-// `changed` is { postId }, { galleryId } or { ability }.
+// `changed` is { postId }, { galleryId }, { staffProfileId }, { faqId } or { ability }.
 async function revalidate(websiteId, changed) {
   try {
     const website = await prisma.website.findUnique({

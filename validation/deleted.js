@@ -4,7 +4,7 @@ const { z } = require('zod');
 
 const MAX_ITEMS = 100;
 const MAIL_TYPES = ['update', 'thread'];
-const ALL_TYPES = ['post', 'gallery', 'staffProfile', 'update', 'thread'];
+const ALL_TYPES = ['post', 'gallery', 'staffProfile', 'faq', 'update', 'thread'];
 
 // { items: [{ type, id }] }: 1 to MAX_ITEMS items, each of one of `types`.
 function itemsSchema(types, typeMessage) {
@@ -21,12 +21,13 @@ function itemsSchema(types, typeMessage) {
   return z.object({ items });
 }
 
-// Bulk delete takes mail only (posts, galleries and staff profiles have their own delete routes),
+// Bulk delete takes mail only (posts, galleries, staff profiles and FAQs have their own delete
+// routes),
 // as does the admin's restore; the site owner's restore takes every type in their Recently Deleted.
 const mailItemsSchema = itemsSchema(MAIL_TYPES, 'Type must be update or thread.');
 const allItemsSchema = itemsSchema(
   ALL_TYPES,
-  'Type must be post, gallery, staff profile, update or thread.',
+  'Type must be post, gallery, staff profile, FAQ, update or thread.',
 );
 
 module.exports = { mailItemsSchema, allItemsSchema };

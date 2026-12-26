@@ -26,6 +26,7 @@ const {
   hasAbilityPlacement,
   recordAbilityEvent,
 } = require('../../lib/abilities');
+const { isShownOnceLive } = require('../../lib/orderedItems');
 const {
   ABILITY_LIVE_MESSAGES,
   notifyWebsiteOwners,
@@ -215,7 +216,8 @@ function toAdminGallerySummary({ images, ...gallery }) {
 // with its abilities (not removed, in the order they were added; the request note is how the site
 // owner says where the ability goes), its post summaries (names and statuses only, not deleted,
 // drafts included, newest first), its gallery summaries (not deleted, newest first, each with
-// its request note) and its staff profile summaries (not deleted, in the team page's order).
+// its request note), and its staff profile and FAQ summaries (not deleted, in the site owner's
+// order).
 router.get('/accounts', async (req, res) => {
   const accounts = await prisma.account.findMany({
     where: { role: 'site_owner' },
@@ -247,6 +249,11 @@ router.get('/accounts', async (req, res) => {
                 where: { deletedAt: null },
                 orderBy: { position: 'asc' },
                 select: { id: true, name: true, slug: true, status: true },
+              },
+              faqs: {
+                where: { deletedAt: null },
+                orderBy: { position: 'asc' },
+                select: { id: true, question: true, status: true },
               },
             },
           },
@@ -440,7 +447,8 @@ router.post('/accounts/:id/websites', async (req, res) => {
 
 // PATCH /api/admin/abilities/:id/status — body { status: 'live' }. Sets an ability live once its
 // code is wired into the client website. Photo Galleries goes live on its own, with no request;
-// each gallery is then set live by the route below. Posts and Staff Profiles are one switch each:
+// each gallery is then set live by the route below. Posts, Staff Profiles and FAQs are one switch
+// each:
 // their request form must be waiting, and setting them live places them too. A removed ability is
 // a 404. The website's site owners get an automatic update in the same transaction.
 router.patch('/abilities/:id/status', async (req, res) => {
@@ -470,8 +478,9 @@ router.patch('/abilities/:id/status', async (req, res) => {
   });
 
   res.json({ data: toAbility(updated) });
-  // Staff profiles are public only once their ability is live; posts and galleries don't wait.
-  if (updated.kind === 'staffProfiles') revalidate(updated.websiteId, { ability: updated.kind });
+  // Staff profiles and FAQs are public only once their ability is live; posts and galleries don't
+  // wait.
+  if (isShownOnceLive(updated.kind)) revalidate(updated.websiteId, { ability: updated.kind });
 });
 
 // PATCH /api/admin/galleries/:id/placement — body { placement: 'live' }. Sets a requested gallery

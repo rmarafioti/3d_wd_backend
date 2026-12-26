@@ -82,7 +82,7 @@ async function restoreAbility(tx, req, removed) {
 }
 
 // Saves the ability's request note and puts its placement to requested, for the admin to place (or
-// move) its posts or staff profiles on the client website. The ability's status is left as it is.
+// move) its posts, staff profiles or FAQs on the client website. Its status is left as it is.
 function saveRequest(req, ability, requestNote, action) {
   return prisma.$transaction(async (tx) => {
     const requested = await tx.websiteAbility.update({
@@ -132,8 +132,8 @@ router.post('/', async (req, res) => {
   if (canRestore) revalidate(website.id, { ability: ability.kind });
 });
 
-// POST /api/siteOwner/abilities/:id/request — the request form for posts or staff profiles: where
-// on the client website they should appear. Sent once, after the first post or profile; deleting
+// POST /api/siteOwner/abilities/:id/request — the request form for posts, staff profiles or FAQs:
+// where on the client website they should appear. Sent once, after the first one; deleting
 // every one never asks for it again, and the site owner changes it with the PATCH below. Moves the
 // placement to requested for the admin to place them. Photo Galleries are requested per gallery
 // instead (./galleries.js).
@@ -156,8 +156,8 @@ router.post('/:id/request', async (req, res) => {
   sendRequestEmail(ability.websiteId, { siteOwnerId: req.user.id, abilityId: ability.id });
 });
 
-// PATCH /api/siteOwner/abilities/:id/request — the site owner changed their mind about where posts
-// or staff profiles should go, live or not. Replaces the note and puts the placement back to
+// PATCH /api/siteOwner/abilities/:id/request — the site owner changed their mind about where posts,
+// staff profiles or FAQs should go, live or not. Replaces the note and puts the placement back to
 // requested, so the admin's pill marks it until the component is moved and set live.
 router.patch('/:id/request', async (req, res) => {
   const input = validate(requestNoteSchema, req.body ?? {});
@@ -208,25 +208,29 @@ router.patch('/:id/turnedOn', async (req, res) => {
   revalidate(ability.websiteId, { ability: ability.kind });
 });
 
-// DELETE /api/siteOwner/abilities/:id — remove Photo Galleries or Staff Profiles from the website.
-// Its galleries or profiles are deleted with the same time stamped on the ability, so adding it
-// back within 30 days can restore exactly those; after that the upload cleanup deletes their images
-// (services/sweepUploads.js). Their go-live dates are cleared, so an item that comes back with the
-// ability never publishes by surprise.
+// DELETE /api/siteOwner/abilities/:id — remove Photo Galleries, Staff Profiles or FAQs from the
+// website. Its galleries, profiles or FAQs are deleted with the same time stamped on the ability,
+// so adding it back within 30 days can restore exactly those; after that the upload cleanup deletes
+// their images (services/sweepUploads.js). Go-live dates are cleared, so an item that comes back
+// with the ability never publishes by surprise.
 router.delete('/:id', async (req, res) => {
   const ability = await findOwnedAbility(req.user.id, req.params.id);
   if (!ability) throw new ServerError(404, ABILITY_NOT_FOUND);
   if (ability.kind === 'posts') throw new ServerError(409, POSTS_STAY);
 
   const removedAt = new Date();
+  const items = ABILITY_ITEMS[ability.kind];
+  const removedData = items.hasGoLiveDate
+    ? { deletedAt: removedAt, publishAt: null }
+    : { deletedAt: removedAt };
   await prisma.$transaction(async (tx) => {
     await setItemsDeletedAt(
       tx,
       req,
       ability.kind,
       { websiteId: ability.websiteId, deletedAt: null },
-      { deletedAt: removedAt, publishAt: null },
-      ABILITY_ITEMS[ability.kind].deleted,
+      removedData,
+      items.deleted,
     );
     const removed = await tx.websiteAbility.update({
       where: { id: ability.id },

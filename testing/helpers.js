@@ -1,5 +1,5 @@
-// Shared test helpers: the per-test reset, row builders, the session cookie and CSRF header, the
-// no-secrets assertion, the audit log reader and builder, a migration's backfill, and the mocks.
+// Shared test helpers: the per-test reset, row builders and contract shapes, the session cookie and
+// CSRF header, the no-secrets check, the audit log reader and builder, a backfill, and the mocks.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -34,7 +34,7 @@ function unique() {
 // Run in beforeEach: every test starts from an empty database and empty rate limit counts.
 async function resetState() {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE thread_message, thread, notification_recipient, notification, website_ability, gallery_image, gallery, staff_profile_link, portfolio_image, staff_profile, element, image, post, account_website, website, account, audit_event, inquiry, website_inquiry CASCADE',
+    'TRUNCATE TABLE thread_message, thread, notification_recipient, notification, website_ability, gallery_image, gallery, staff_profile_link, portfolio_image, staff_profile, faq, element, image, post, account_website, website, account, audit_event, inquiry, website_inquiry CASCADE',
   );
   await resetRateLimits();
 }
@@ -186,6 +186,51 @@ function createStaffProfile(website, { links = [], portfolio = [], ...overrides 
   });
 }
 
+// Creates an FAQ, published unless overridden, after any created before it unless position is
+// passed.
+function createFaq(website, overrides = {}) {
+  return prisma.faq.create({
+    data: {
+      websiteId: website.id,
+      question: 'Do you take walk-ins?',
+      answer: 'Yes, most days.',
+      position: unique(),
+      ...overrides,
+    },
+  });
+}
+
+// A Date column as a response carries it: its ISO string, or null.
+function isoOrNull(date) {
+  return date ? date.toISOString() : null;
+}
+
+// A stored crop's four columns (`thumbnailX`…, `mobileX`…, `photoCropX`…) as the contract's Crop,
+// or null when it has none.
+function cropOf(row, prefix) {
+  if (row[`${prefix}X`] === null) return null;
+  return {
+    x: row[`${prefix}X`],
+    y: row[`${prefix}Y`],
+    width: row[`${prefix}Width`],
+    height: row[`${prefix}Height`],
+  };
+}
+
+// A stored gallery or portfolio image row in the contract's GalleryImage shape.
+function toGalleryImage(row) {
+  return {
+    id: row.id,
+    src: row.src,
+    width: row.width,
+    height: row.height,
+    altText: row.altText,
+    caption: row.caption,
+    thumbnailCrop: cropOf(row, 'thumbnail'),
+    mobileCrop: cropOf(row, 'mobile'),
+  };
+}
+
 // Gives a website one of its abilities (website_ability): added and on unless overridden.
 function createAbility(website, kind, overrides = {}) {
   return prisma.websiteAbility.create({ data: { websiteId: website.id, kind, ...overrides } });
@@ -332,7 +377,11 @@ module.exports = {
   createPost,
   createGallery,
   createStaffProfile,
+  createFaq,
   createAbility,
+  isoOrNull,
+  cropOf,
+  toGalleryImage,
   createOwnerWithWebsite,
   createNotification,
   createThread,

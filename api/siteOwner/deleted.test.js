@@ -15,6 +15,7 @@ const {
   createPost,
   createGallery,
   createStaffProfile,
+  createFaq,
   createAbility,
   createOwnerWithWebsite,
   createNotification,
@@ -508,7 +509,9 @@ describe('POST /api/siteOwner/deleted/restore', () => {
     assert.deepEqual(res.body, {
       error: {
         message: 'Please fix the highlighted fields.',
-        fields: { 'items.0.type': 'Type must be post, gallery, staff profile, update or thread.' },
+        fields: {
+          'items.0.type': 'Type must be post, gallery, staff profile, FAQ, update or thread.',
+        },
       },
     });
   });
@@ -601,5 +604,103 @@ describe('Recently Deleted staff profiles', () => {
         ],
       },
     });
+  });
+});
+
+describe('Recently Deleted FAQs', () => {
+  it('lists a deleted FAQ by its question and website', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    await createAbility(website, 'faqs');
+    const faq = await createFaq(website, { question: 'Do you groom cats?', deletedAt: daysAgo(1) });
+
+    const res = await request(app)
+      .get('/api/siteOwner/deleted')
+      .set('Cookie', sessionCookie(owner));
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(
+      res.body.data.map(({ type, id, name, websiteId }) => ({ type, id, name, websiteId })),
+      [{ type: 'faq', id: faq.id, name: 'Do you groom cats?', websiteId: website.id }],
+    );
+  });
+
+  it('restores an FAQ last in the order, with its status, and revalidates', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    await createAbility(website, 'faqs');
+    const faq = await createFaq(website, { status: 'draft', position: 0, deletedAt: daysAgo(1) });
+    await createFaq(website, { position: 3 });
+    const item = { type: 'faq', id: faq.id };
+
+    const res = await post(owner, '/api/siteOwner/deleted/restore').send({ items: [item] });
+
+    assert.deepEqual(res.body, { data: { restored: [item], failed: [] } });
+    const stored = await prisma.faq.findUniqueOrThrow({ where: { id: faq.id } });
+    assert.equal(stored.deletedAt, null);
+    assert.equal(stored.status, 'draft');
+    assert.equal(stored.position, 4);
+    assert.deepEqual(await auditEvents(), [
+      {
+        action: 'faq.restored',
+        actorId: owner.id,
+        actorEmail: owner.email,
+        targetType: 'faq',
+        targetId: faq.id,
+        metadata: { websiteId: website.id },
+      },
+    ]);
+    await waitFor(() => assert.equal(fetchMock.mock.callCount(), 1));
+    const [, options] = fetchMock.mock.calls[0].arguments;
+    assert.deepEqual(JSON.parse(options.body), { websiteId: website.id, faqId: faq.id });
+  });
+
+  it('fails an FAQ on a full website, and one whose FAQs was removed', async () => {
+    const { owner, website } = await createOwnerWithWebsite();
+    await createAbility(website, 'faqs');
+    for (let i = 0; i < 25; i += 1) await createFaq(website);
+    const full = await createFaq(website, { deletedAt: daysAgo(1) });
+    const { website: removedSite } = await createOwnerWithWebsite();
+    await prisma.accountWebsite.create({
+      data: { accountId: owner.id, websiteId: removedSite.id },
+    });
+    await createAbility(removedSite, 'faqs', { removedAt: daysAgo(1) });
+    const removed = await createFaq(removedSite, { deletedAt: daysAgo(1) });
+
+    const res = await post(owner, '/api/siteOwner/deleted/restore').send({
+      items: [
+        { type: 'faq', id: full.id },
+        { type: 'faq', id: removed.id },
+      ],
+    });
+
+    assert.deepEqual(res.body, {
+      data: {
+        restored: [],
+        failed: [
+          { type: 'faq', id: full.id, message: 'A website can have at most 25 FAQs.' },
+          { type: 'faq', id: removed.id, message: 'FAQ not found.' },
+        ],
+      },
+    });
+  });
+
+  it("reports another site owner's deleted FAQ as not found, and leaves it deleted", async () => {
+    const { owner } = await createOwnerWithWebsite();
+    const { website: otherWebsite } = await createOwnerWithWebsite();
+    await createAbility(otherWebsite, 'faqs');
+    const notMine = await createFaq(otherWebsite, { deletedAt: daysAgo(1) });
+
+    const res = await post(owner, '/api/siteOwner/deleted/restore').send({
+      items: [{ type: 'faq', id: notMine.id }],
+    });
+
+    assert.deepEqual(res.body, {
+      data: {
+        restored: [],
+        failed: [{ type: 'faq', id: notMine.id, message: 'FAQ not found.' }],
+      },
+    });
+    const stored = await prisma.faq.findUnique({ where: { id: notMine.id } });
+    assert.ok(stored.deletedAt instanceof Date);
+    assert.deepEqual(await auditEvents(), []);
   });
 });

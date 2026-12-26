@@ -1,15 +1,11 @@
-// The site owner's Recently Deleted: their deleted posts, galleries, staff profiles, updates and
-// threads, moving mail into it, and restoring from it. Mounted by api/siteOwner/index.js.
+// The site owner's Recently Deleted: their deleted posts, galleries, staff profiles, FAQs, updates
+// and threads, moving mail into it, and restoring from it. Mounted by api/siteOwner/index.js.
 const express = require('express');
 const prisma = require('../../prisma');
 const { validate } = require('../../validation/validate');
 const { mailItemsSchema, allItemsSchema } = require('../../validation/deleted');
 const { pageSchema } = require('../../validation/fields');
-const {
-  restorablePostWhere,
-  restorableGalleryWhere,
-  restorableStaffProfileWhere,
-} = require('../../lib/ownership');
+const { restorablePostWhere, restorableAbilityItemWhere } = require('../../lib/ownership');
 const {
   inboxRecipientWhere,
   restorableRecipientWhere,
@@ -22,7 +18,7 @@ const {
   restorableWhere: restorableThreadWhere,
   setThreadDeleted,
 } = require('../../lib/threads');
-const { restorePost, restoreGallery, restoreStaffProfile } = require('../../lib/restore');
+const { restorePost, restoreGallery, restoreOrderedItem } = require('../../lib/restore');
 const { deletedSource, listDeleted, runPerItem } = require('../../lib/deleted');
 const revalidate = require('../../services/revalidate');
 
@@ -30,8 +26,8 @@ const router = express.Router();
 
 const WEBSITE_NAME_SELECT = { select: { websiteName: true } };
 
-// A post's, gallery's or staff profile's source: its name is read from `nameField`, and it names
-// its website.
+// A post's, gallery's, staff profile's or FAQ's source: its name is read from `nameField`, and it
+// names its website.
 function contentSource(type, model, where, nameField) {
   return deletedSource({
     type,
@@ -54,18 +50,24 @@ function contentSource(type, model, where, nameField) {
   });
 }
 
-// Each type's sources for one account. A post, gallery or staff profile names its website; mail
-// has none.
+// Each type's sources for one account. A post, gallery, staff profile or FAQ names its website;
+// mail has none.
 function siteOwnerSources(accountId) {
   return [
     contentSource('post', prisma.post, restorablePostWhere(accountId), 'postName'),
-    contentSource('gallery', prisma.gallery, restorableGalleryWhere(accountId), 'galleryName'),
+    contentSource(
+      'gallery',
+      prisma.gallery,
+      restorableAbilityItemWhere(accountId, 'galleries'),
+      'galleryName',
+    ),
     contentSource(
       'staffProfile',
       prisma.staffProfile,
-      restorableStaffProfileWhere(accountId),
+      restorableAbilityItemWhere(accountId, 'staffProfiles'),
       'name',
     ),
+    contentSource('faq', prisma.faq, restorableAbilityItemWhere(accountId, 'faqs'), 'question'),
     // An update is restored by its notification id, as it is read, so that is its id here.
     deletedSource({
       type: 'update',
@@ -131,13 +133,13 @@ router.post('/', async (req, res) => {
 
 // POST /api/siteOwner/deleted/restore — body { items: [{ type, id }] }, any type. Restores each
 // item deleted in the last 30 days in its own transaction, so one that fails (a gallery whose name
-// is taken since, a staff profile over the website's cap) is reported in `failed` and the rest are
-// still restored.
+// is taken since, a staff profile or FAQ over the website's cap) is reported in `failed` and the
+// rest are still restored.
 router.post('/restore', async (req, res) => {
   const input = validate(allItemsSchema, req.body ?? {});
 
   const accountId = req.user.id;
-  // One revalidation per website a restored post, gallery or staff profile is on: the client
+  // One revalidation per website a restored post, gallery, staff profile or FAQ is on: the client
   // website refreshes its whole cms tag, whichever item the call names.
   const revalidations = new Map();
   const { done, failed } = await runPerItem(input.items, {
@@ -152,10 +154,14 @@ router.post('/restore', async (req, res) => {
       }
     },
     staffProfile: async (id) => {
-      const profile = await restoreStaffProfile(req, id);
+      const profile = await restoreOrderedItem(req, 'staffProfiles', id);
       if (!revalidations.has(profile.websiteId)) {
         revalidations.set(profile.websiteId, { staffProfileId: id });
       }
+    },
+    faq: async (id) => {
+      const faq = await restoreOrderedItem(req, 'faqs', id);
+      if (!revalidations.has(faq.websiteId)) revalidations.set(faq.websiteId, { faqId: id });
     },
     update: (id) =>
       prisma.$transaction(async (tx) => {

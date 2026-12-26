@@ -19,6 +19,7 @@ const {
   linkWebsite,
   createGallery,
   createStaffProfile,
+  createFaq,
   imageSrc,
   sessionCookie,
   assertNoSecrets,
@@ -144,6 +145,7 @@ describe('GET /api/admin/accounts', () => {
               posts: [],
               galleries: [],
               staffProfiles: [],
+              faqs: [],
             },
             {
               id: beta.id,
@@ -154,6 +156,7 @@ describe('GET /api/admin/accounts', () => {
               posts: [],
               galleries: [],
               staffProfiles: [],
+              faqs: [],
             },
           ],
         },
@@ -1421,6 +1424,67 @@ describe('Staff Profiles for the admin', () => {
     assert.deepEqual(res.body.data[0].websites[0].staffProfiles, [
       { id: first.id, name: 'First', slug: first.slug, status: 'draft' },
       { id: second.id, name: 'Second', slug: second.slug, status: 'published' },
+    ]);
+  });
+});
+
+describe('FAQs for the admin', () => {
+  it('sets FAQs live and placed with one switch, tells its site owners and revalidates', async (t) => {
+    const fetchMock = mockFetch(t.mock);
+    const admin = await createAdmin();
+    const owner = await createSiteOwner();
+    const { website } = await createWebsite({ websiteName: 'Stevie' });
+    await linkWebsite(owner, website);
+    const ability = await createAbility(website, 'faqs', {
+      placement: 'requested',
+      requestNote: 'Under the services list',
+      requestedAt: new Date(),
+    });
+
+    const res = await as(admin, 'patch', `/api/admin/abilities/${ability.id}/status`).send({
+      status: 'live',
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.status, 'live');
+    assert.equal(res.body.data.placement, 'live');
+    const [update] = await prisma.notification.findMany({ select: { title: true, body: true } });
+    assert.deepEqual(update, {
+      title: 'Your FAQs are now live!',
+      body: 'Your FAQs now show on Stevie. Add, edit and order them from your dashboard.',
+    });
+    await waitFor(() => assert.equal(fetchMock.mock.callCount(), 1));
+    const [, options] = fetchMock.mock.calls[0].arguments;
+    assert.deepEqual(JSON.parse(options.body), { websiteId: website.id, ability: 'faqs' });
+  });
+
+  it("returns 409 for FAQs whose request form isn't sent", async () => {
+    const admin = await createAdmin();
+    const { website } = await createWebsite();
+    const ability = await createAbility(website, 'faqs');
+
+    const res = await as(admin, 'patch', `/api/admin/abilities/${ability.id}/status`).send({
+      status: 'live',
+    });
+
+    assert.equal(res.status, 409);
+    assert.deepEqual(res.body, { error: { message: "This ability hasn't been requested yet." } });
+  });
+
+  it("lists each website's FAQs that aren't deleted, in order, by question and status", async () => {
+    const admin = await createAdmin();
+    const owner = await createSiteOwner();
+    const { website } = await createWebsite();
+    await linkWebsite(owner, website);
+    const second = await createFaq(website, { question: 'Second?', position: 1 });
+    const first = await createFaq(website, { question: 'First?', position: 0, status: 'draft' });
+    await createFaq(website, { deletedAt: new Date() });
+
+    const res = await as(admin, 'get', '/api/admin/accounts');
+
+    assert.deepEqual(res.body.data[0].websites[0].faqs, [
+      { id: first.id, question: 'First?', status: 'draft' },
+      { id: second.id, question: 'Second?', status: 'published' },
     ]);
   });
 });
